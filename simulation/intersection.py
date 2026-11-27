@@ -2,7 +2,6 @@ import argparse
 import csv
 from pathlib import Path
 
-
 APPROACHES = ("N", "S", "E", "W")
 ROUTES = {
     "N": "S",
@@ -78,9 +77,7 @@ def simulate(arrivals_by_second, run_seconds, green_seconds=4):
     served_cars = len(wait_times)
     remaining_cars = sum(len(queue) for queue in queues.values())
     total_wait_seconds = sum(wait_times)
-    average_wait_seconds = (
-        total_wait_seconds / served_cars if served_cars else 0.0
-    )
+    average_wait_seconds = total_wait_seconds / served_cars if served_cars else 0.0
 
     return {
         "arrived": arrived_cars,
