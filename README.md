@@ -18,14 +18,16 @@ From the project root, run:
 
 ```sh
 python3 simulation/read_arrivals.py
-python3 simulation/intersection.py
+python3 -m simulation.intersection
+python3 -m simulation.intersection --adaptive
 ```
 
 The first command shows how the CSV rows are assigned to approach queues. The
-second command replays the sample for 24 seconds with four-second green phases.
-Each green phase is followed by one yellow second and one all-red second.
-Vehicles are enqueued before that second's green service. At most one vehicle
-from each green approach is released per second.
+second command runs fixed-time control. The third runs adaptive control, which
+uses current queue lengths and oldest waits to request a phase. Both modes use
+four-second green periods and pass through one yellow second and one all-red
+second when switching phases. Vehicles are enqueued before that second's green
+service. At most one vehicle from each green approach is released per second.
 
 The program reports arrivals, vehicles served, vehicles remaining, total and
 average waiting time, and peak queue size. Waiting time is measured from
@@ -41,8 +43,10 @@ traces with the same duration and seed:
 ```sh
 python3 -m simulation.arrivals balanced --seconds 300 --seed 5100 > data/balanced.csv
 python3 -m simulation.intersection data/balanced.csv --seconds 300
+python3 -m simulation.intersection data/balanced.csv --seconds 300 --adaptive
 python3 -m simulation.arrivals rush-hour --seconds 300 --seed 5100 > data/rush-hour.csv
 python3 -m simulation.intersection data/rush-hour.csv --seconds 300
+python3 -m simulation.intersection data/rush-hour.csv --seconds 300 --adaptive
 ```
 
 The rush-hour scenario uses a 0.08 arrival probability per approach per second
@@ -71,12 +75,13 @@ comparison between controllers or a claim about real traffic.
 - `data/example_arrivals.csv` is the small hand-written trace.
 - `simulation/read_arrivals.py` reads the trace and displays the queues.
 - `simulation/arrivals.py` generates seeded synthetic traffic CSV data.
-- `simulation/intersection.py` runs the fixed-time baseline and reports metrics.
+- `simulation/intersection.py` runs fixed-time or adaptive control and reports metrics.
+- `controller/adaptive.py` scores phase demand using queue length and oldest wait.
 
 ## Project sequence
 
 1. Validate the input trace and fixed-time baseline.
-2. Add a simple adaptive controller that uses current queue lengths and waits.
+2. Compare the simple adaptive policy with fixed-time control.
 3. Implement the Genetic Algorithm operators and train policy parameters
    against simulated traffic.
 4. Compare fixed-time, hand-tuned adaptive, and GA-tuned adaptive controllers

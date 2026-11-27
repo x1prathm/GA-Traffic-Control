@@ -2,6 +2,8 @@ import argparse
 import csv
 from pathlib import Path
 
+from controller.adaptive import choose_phase
+
 APPROACHES = ("N", "S", "E", "W")
 ROUTES = {
     "N": "S",
@@ -34,7 +36,7 @@ def read_arrivals(file_path, run_seconds):
     return arrivals_by_second
 
 
-def simulate(arrivals_by_second, run_seconds, green_seconds=4):
+def simulate(arrivals_by_second, run_seconds, green_seconds=4, adaptive=False):
     yellow_seconds = 1
     all_red_seconds = 1
     cycle_seconds = 2 * (green_seconds + yellow_seconds + all_red_seconds)
@@ -45,19 +47,57 @@ def simulate(arrivals_by_second, run_seconds, green_seconds=4):
     wait_times = []
     peak_queue = 0
     arrived_cars = sum(len(approaches) for approaches in arrivals_by_second.values())
+    current_phase = "NS"
+    signal_state = "green"
+    green_elapsed = 0
+    transition_elapsed = 0
+    next_phase = None
 
     for second in range(run_seconds):
         for approach in arrivals_by_second.get(second, []):
             queues[approach].append(second)
 
-        cycle_position = second % cycle_seconds
+        if adaptive:
+            if signal_state == "green":
+                requested_phase = choose_phase(queues, second, current_phase)
 
-        if cycle_position < green_seconds:
-            green_approaches = ("N", "S")
-        elif east_west_green_start <= cycle_position < east_west_green_end:
-            green_approaches = ("E", "W")
+                if requested_phase != current_phase and green_elapsed >= green_seconds:
+                    next_phase = requested_phase
+                    signal_state = "yellow"
+                    transition_elapsed = 0
+
+            if signal_state == "green":
+                if current_phase == "NS":
+                    green_approaches = ("N", "S")
+                else:
+                    green_approaches = ("E", "W")
+
+                green_elapsed += 1
+            elif signal_state == "yellow":
+                green_approaches = ()
+                transition_elapsed += 1
+
+                if transition_elapsed >= yellow_seconds:
+                    signal_state = "all-red"
+                    transition_elapsed = 0
+            else:
+                green_approaches = ()
+                transition_elapsed += 1
+
+                if transition_elapsed >= all_red_seconds:
+                    current_phase = next_phase
+                    signal_state = "green"
+                    green_elapsed = 0
+                    transition_elapsed = 0
         else:
-            green_approaches = ()
+            cycle_position = second % cycle_seconds
+
+            if cycle_position < green_seconds:
+                green_approaches = ("N", "S")
+            elif east_west_green_start <= cycle_position < east_west_green_end:
+                green_approaches = ("E", "W")
+            else:
+                green_approaches = ()
 
         for approach in green_approaches:
             if queues[approach]:
@@ -90,7 +130,7 @@ def simulate(arrivals_by_second, run_seconds, green_seconds=4):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the fixed-time intersection.")
+    parser = argparse.ArgumentParser(description="Run the intersection simulation.")
     parser.add_argument(
         "trace",
         nargs="?",
@@ -98,6 +138,7 @@ def main():
     )
     parser.add_argument("--seconds", type=int, default=24)
     parser.add_argument("--green", type=int, default=4)
+    parser.add_argument("--adaptive", action="store_true")
     args = parser.parse_args()
 
     if args.seconds < 1 or args.green < 1:
@@ -105,7 +146,7 @@ def main():
 
     try:
         arrivals = read_arrivals(Path(args.trace), args.seconds)
-        results = simulate(arrivals, args.seconds, args.green)
+        results = simulate(arrivals, args.seconds, args.green, args.adaptive)
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
