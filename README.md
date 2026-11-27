@@ -33,20 +33,38 @@ arrival until release through the intersection.
 
 ## Generate repeatable traffic
 
-The generator supports balanced traffic, heavier North-South traffic, and an
-East-West burst. For example:
+The generator supports balanced traffic, heavier North-South traffic, an
+East-West burst, and a rush-hour pattern that builds from light traffic to a
+mid-run peak before easing off. Generate and run both balanced and rush-hour
+traces with the same duration and seed:
 
 ```sh
 python3 -m simulation.arrivals balanced --seconds 300 --seed 5100 > data/balanced.csv
 python3 -m simulation.intersection data/balanced.csv --seconds 300
+python3 -m simulation.arrivals rush-hour --seconds 300 --seed 5100 > data/rush-hour.csv
+python3 -m simulation.intersection data/rush-hour.csv --seconds 300
 ```
 
-Change the scenario to `north-south-heavy` or `east-west-burst` to create
-other arrival patterns. The same scenario, duration, and seed produce the same
-trace. Use identical traces and run durations when comparing controllers.
+The rush-hour scenario uses a 0.08 arrival probability per approach per second
+in the first third, then 0.28 for North and South and 0.16 for East and West
+in the middle third. In the final third, the probabilities are 0.14 and 0.12.
+Change the scenario to `north-south-heavy` or `east-west-burst` for other
+patterns. The same scenario, duration, and seed produce the same trace. Use
+identical traces and run durations when comparing controllers.
 
 The arrival rates and signal timings are experimental settings for this
 classroom simulation. They do not represent measured real-world traffic.
+
+For the 300-second runs with seed 5100 and four-second greens, the observed
+fixed-time baseline results were:
+
+| Scenario | Arrived | Served | Remaining | Total wait | Average wait | Peak queue |
+|---|---:|---:|---:|---:|---:|---:|
+| Balanced | 134 | 129 | 5 | 414 seconds | 3.2 seconds | 5 cars |
+| Rush hour | 161 | 155 | 6 | 568 seconds | 3.7 seconds | 7 cars |
+
+These figures describe those specific generated traces. They are not a
+comparison between controllers or a claim about real traffic.
 
 ## Current code
 

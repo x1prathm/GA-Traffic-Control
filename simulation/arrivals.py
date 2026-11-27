@@ -5,7 +5,7 @@ import sys
 
 
 APPROACHES = ("N", "S", "E", "W")
-SCENARIOS = ("balanced", "north-south-heavy", "east-west-burst")
+SCENARIOS = ("balanced", "north-south-heavy", "east-west-burst", "rush-hour")
 
 
 def generate_arrivals(scenario, run_seconds, seed):
@@ -23,6 +23,16 @@ def generate_arrivals(scenario, run_seconds, seed):
         if scenario == "north-south-heavy":
             north_south_rate = 0.32
             east_west_rate = 0.08
+        elif scenario == "rush-hour":
+            if second < run_seconds // 3:
+                north_south_rate = 0.08
+                east_west_rate = 0.08
+            elif second < 2 * run_seconds // 3:
+                north_south_rate = 0.28
+                east_west_rate = 0.16
+            else:
+                north_south_rate = 0.14
+                east_west_rate = 0.12
         elif scenario == "east-west-burst":
             if run_seconds // 3 <= second < 2 * run_seconds // 3:
                 east_west_rate = 0.45
