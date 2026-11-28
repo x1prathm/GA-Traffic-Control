@@ -43,6 +43,7 @@ def simulate(
     adaptive=False,
     queue_weight=2.0,
     wait_weight=1.5,
+    show_events=True,
 ):
     yellow_seconds = 1
     all_red_seconds = 1
@@ -119,10 +120,11 @@ def simulate(
                 wait_seconds = second - arrival_second
                 wait_times.append(wait_seconds)
 
-                print(
-                    f"Second {second}: car goes {approach} to {destination}, "
-                    f"waited {wait_seconds} seconds"
-                )
+                if show_events:
+                    print(
+                        f"Second {second}: car goes {approach} to {destination}, "
+                        f"waited {wait_seconds} seconds"
+                    )
 
         queue_size = sum(len(queue) for queue in queues.values())
         peak_queue = max(peak_queue, queue_size)
