@@ -36,7 +36,14 @@ def read_arrivals(file_path, run_seconds):
     return arrivals_by_second
 
 
-def simulate(arrivals_by_second, run_seconds, green_seconds=4, adaptive=False):
+def simulate(
+    arrivals_by_second,
+    run_seconds,
+    green_seconds=4,
+    adaptive=False,
+    queue_weight=2.0,
+    wait_weight=1.5,
+):
     yellow_seconds = 1
     all_red_seconds = 1
     cycle_seconds = 2 * (green_seconds + yellow_seconds + all_red_seconds)
@@ -59,7 +66,13 @@ def simulate(arrivals_by_second, run_seconds, green_seconds=4, adaptive=False):
 
         if adaptive:
             if signal_state == "green":
-                requested_phase = choose_phase(queues, second, current_phase)
+                requested_phase = choose_phase(
+                    queues,
+                    second,
+                    current_phase,
+                    queue_weight,
+                    wait_weight,
+                )
 
                 if requested_phase != current_phase and green_elapsed >= green_seconds:
                     next_phase = requested_phase
@@ -139,14 +152,25 @@ def main():
     parser.add_argument("--seconds", type=int, default=24)
     parser.add_argument("--green", type=int, default=4)
     parser.add_argument("--adaptive", action="store_true")
+    parser.add_argument("--queue-weight", type=float, default=2.0)
+    parser.add_argument("--wait-weight", type=float, default=1.5)
     args = parser.parse_args()
 
     if args.seconds < 1 or args.green < 1:
         parser.error("Run duration and green duration must be positive.")
+    if args.queue_weight < 0 or args.wait_weight < 0:
+        parser.error("Adaptive weights cannot be negative.")
 
     try:
         arrivals = read_arrivals(Path(args.trace), args.seconds)
-        results = simulate(arrivals, args.seconds, args.green, args.adaptive)
+        results = simulate(
+            arrivals,
+            args.seconds,
+            args.green,
+            args.adaptive,
+            args.queue_weight,
+            args.wait_weight,
+        )
     except (OSError, ValueError) as error:
         parser.error(str(error))
 

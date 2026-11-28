@@ -33,6 +33,16 @@ The program reports arrivals, vehicles served, vehicles remaining, total and
 average waiting time, and peak queue size. Waiting time is measured from
 arrival until release through the intersection.
 
+Adaptive mode accepts queue and wait weights. The defaults are 2.0 and 1.5.
+For example, run the adaptive controller with a stronger wait-time preference:
+
+```sh
+python3 -m simulation.intersection data/rush-hour.csv --seconds 300 --adaptive --queue-weight 2.0 --wait-weight 3.0
+```
+
+These weights affect only adaptive mode. The Genetic Algorithm will search
+weight combinations and compare the resulting average waiting times.
+
 ## Generate repeatable traffic
 
 The generator supports balanced traffic, heavier North-South traffic, an
