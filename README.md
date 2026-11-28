@@ -41,7 +41,26 @@ python3 -m simulation.intersection data/rush-hour.csv --seconds 300 --adaptive -
 ```
 
 These weights affect only adaptive mode. The Genetic Algorithm will search
-weight combinations and compare the resulting average waiting times.
+weight combinations and compare the resulting performance scores.
+
+## Search for adaptive weights
+
+Run the first Genetic Algorithm search from the project root:
+
+```sh
+python3 -m optimization.genetic_algorithm --seconds 300 --population 20 --generations 20 --seed 5100
+```
+
+Each candidate contains a queue weight and a wait weight from 0 to 10. The
+search uses balanced, North-South-heavy, East-West-burst, and rush-hour traffic,
+with three repeatable seeds for each scenario. Candidates are ranked by total
+served waiting time per arrival plus a ten-point penalty for each remaining
+vehicle, normalized by total arrivals. The hand-written weights are included
+in the starting population so the search has a baseline candidate.
+
+The training score is a search objective, not the final evaluation. Compare
+the selected weights against the fixed-time and hand-written adaptive policies
+on separate seeds before drawing conclusions.
 
 ## Generate repeatable traffic
 
@@ -87,6 +106,8 @@ comparison between controllers or a claim about real traffic.
 - `simulation/arrivals.py` generates seeded synthetic traffic CSV data.
 - `simulation/intersection.py` runs fixed-time or adaptive control and reports metrics.
 - `controller/adaptive.py` scores phase demand using queue length and oldest wait.
+- `optimization/genetic_algorithm.py` searches queue and wait weights over
+  repeatable training traces.
 
 ## Project sequence
 
