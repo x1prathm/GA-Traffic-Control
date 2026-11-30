@@ -33,6 +33,20 @@ The program reports arrivals, vehicles served, vehicles remaining, total and
 average waiting time, and peak queue size. Waiting time is measured from
 arrival until release through the intersection.
 
+## View the intersection
+
+Open the animated fixed-time intersection from the project root:
+
+```sh
+python3 -m visualization.intersection_view data/example_arrivals.csv --seconds 24
+```
+
+The window shows the two signal phases, vehicles waiting on each approach,
+and vehicles released through their straight-through routes. Each simulated
+second advances every 250 milliseconds. Use Start to run the trace and Reset
+to replay it. The visual version currently demonstrates the fixed-time plan;
+adaptive control and GA weights remain available in the command-line simulator.
+
 Adaptive mode accepts queue and wait weights. The defaults are 2.0 and 1.5.
 For example, run the adaptive controller with a stronger wait-time preference:
 
