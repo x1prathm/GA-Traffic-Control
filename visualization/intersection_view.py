@@ -1,10 +1,24 @@
 import argparse
+import math
+import sys
 import time
 import tkinter as tk
+from tkinter import messagebox
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from controller.adaptive import choose_phase  # noqa: I001
 from simulation.arrivals import SCENARIOS, generate_arrivals
-from simulation.intersection import APPROACHES, ROUTES, read_arrivals
+from simulation.intersection import (
+    APPROACHES,
+    LANES_PER_APPROACH,
+    ROUTES,
+    read_arrivals,
+)
+
+GA_QUEUE_WEIGHT = 7.92
+GA_WAIT_WEIGHT = 0.00
 
 
 class IntersectionView:
@@ -17,9 +31,17 @@ class IntersectionView:
         self.all_red_seconds = 1
         self.cycle_seconds = 2 * (green_seconds + 2)
         self.queues = {approach: [] for approach in APPROACHES}
+        self.count_inputs = {}
+        self.add_buttons = {}
         self.moving_cars = []
         self.next_second = 0
         self.current_second = 0
+        self.current_phase = "NS"
+        self.signal_state = "green"
+        self.green_elapsed = 0
+        self.transition_elapsed = 0
+        self.next_phase = None
+        self.signal_name = "North-South green"
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
@@ -31,10 +53,57 @@ class IntersectionView:
         self.root.configure(bg="#f3f4f6")
         self.root.resizable(False, False)
 
+        input_row = tk.Frame(root, bg="#f3f4f6")
+        input_row.pack(pady=(14, 4))
+        tk.Label(
+            input_row,
+            text="Starting cars",
+            bg="#f3f4f6",
+            fg="#111827",
+            font=("Arial", 11, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        for approach in APPROACHES:
+            group = tk.Frame(input_row, bg="#f3f4f6")
+            group.pack(side=tk.LEFT, padx=6)
+            tk.Label(group, text=approach, bg="#f3f4f6", fg="#111827").pack(
+                side=tk.LEFT, padx=3
+            )
+            count = tk.StringVar(value="0")
+            self.count_inputs[approach] = count
+            tk.Spinbox(group, from_=0, to=100, width=4, textvariable=count).pack(
+                side=tk.LEFT
+            )
+            add_button = tk.Button(
+                group,
+                text="+1",
+                command=lambda direction=approach: self.add_vehicle(direction),
+                state=tk.DISABLED,
+            )
+            add_button.pack(side=tk.LEFT, padx=(3, 0))
+            self.add_buttons[approach] = add_button
+
+        duration_group = tk.Frame(input_row, bg="#f3f4f6")
+        duration_group.pack(side=tk.LEFT, padx=(14, 6))
+        tk.Label(
+            duration_group,
+            text="Run seconds",
+            bg="#f3f4f6",
+            fg="#111827",
+        ).pack(side=tk.LEFT, padx=3)
+        self.duration_input = tk.StringVar(value=str(run_seconds))
+        tk.Spinbox(
+            duration_group,
+            from_=1,
+            to=3600,
+            width=6,
+            textvariable=self.duration_input,
+        ).pack(side=tk.LEFT)
+
         self.canvas = tk.Canvas(
             root,
-            width=820,
-            height=570,
+            width=900,
+            height=680,
             bg="#f3f4f6",
             highlightthickness=0,
         )
@@ -50,31 +119,72 @@ class IntersectionView:
             controls, text="Reset", width=12, command=self.reset
         )
         self.reset_button.pack(side=tk.LEFT, padx=6)
+        tk.Label(
+            controls,
+            text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
+            bg="#f3f4f6",
+            fg="#111827",
+        ).pack(side=tk.LEFT, padx=12)
 
         self.draw(time.monotonic())
 
-    def signal_for_second(self, second):
-        position = second % self.cycle_seconds
-        east_west_start = self.green_seconds + 2
-
-        if position < self.green_seconds:
-            return "North-South green", "NS"
-        if position == self.green_seconds:
-            return "North-South yellow", "NS-yellow"
-        if position == self.green_seconds + 1:
+    def current_signal(self):
+        if self.signal_state == "yellow":
+            name = "North-South" if self.current_phase == "NS" else "East-West"
+            return f"{name} yellow", f"{self.current_phase}-yellow"
+        if self.signal_state == "all-red":
             return "All-red", "all-red"
-        if east_west_start <= position < east_west_start + self.green_seconds:
-            return "East-West green", "EW"
-        if position == east_west_start + self.green_seconds:
-            return "East-West yellow", "EW-yellow"
-        return "All-red", "all-red"
+        name = "North-South" if self.current_phase == "NS" else "East-West"
+        return f"{name} green", self.current_phase
 
-    def start(self):
-        if self.start_time is not None or self.next_second >= self.run_seconds:
+    def add_vehicle(self, approach):
+        if self.start_time is None:
             return
 
+        self.queues[approach].append(self.current_second)
+        self.arrived += 1
+        self.peak_queue = max(
+            self.peak_queue,
+            sum(len(queue) for queue in self.queues.values()),
+        )
+        self.draw(time.monotonic())
+
+    def start(self):
+        if self.start_time is not None or self.next_second > 0:
+            return
+
+        try:
+            starting_counts = {
+                approach: int(self.count_inputs[approach].get())
+                for approach in APPROACHES
+            }
+            run_seconds = int(self.duration_input.get())
+        except ValueError:
+            messagebox.showerror(
+                "Invalid input",
+                "Enter whole numbers for the vehicle counts and run duration.",
+            )
+            return
+
+        if any(count < 0 for count in starting_counts.values()):
+            messagebox.showerror("Invalid count", "Vehicle counts cannot be negative.")
+            return
+        if run_seconds < 1:
+            messagebox.showerror(
+                "Invalid duration", "Run duration must be at least 1 second."
+            )
+            return
+
+        self.run_seconds = run_seconds
         self.start_time = time.monotonic()
+
+        for approach, count in starting_counts.items():
+            self.queues[approach] = [0] * count
+        self.arrived = sum(starting_counts.values())
+        self.peak_queue = self.arrived
         self.start_button.configure(state=tk.DISABLED)
+        for button in self.add_buttons.values():
+            button.configure(state=tk.NORMAL)
         self.animate()
 
     def reset(self):
@@ -85,6 +195,12 @@ class IntersectionView:
         self.moving_cars = []
         self.next_second = 0
         self.current_second = 0
+        self.current_phase = "NS"
+        self.signal_state = "green"
+        self.green_elapsed = 0
+        self.transition_elapsed = 0
+        self.next_phase = None
+        self.signal_name = "North-South green"
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
@@ -92,6 +208,8 @@ class IntersectionView:
         self.start_time = None
         self.animation_job = None
         self.start_button.configure(state=tk.NORMAL, text="Start")
+        for button in self.add_buttons.values():
+            button.configure(state=tk.DISABLED)
         self.draw(time.monotonic())
 
     def process_second(self, second, current_time):
@@ -99,14 +217,49 @@ class IntersectionView:
             self.queues[approach].append(second)
             self.arrived += 1
 
-        _, phase = self.signal_for_second(second)
-        green_approaches = {
-            "NS": ("N", "S"),
-            "EW": ("E", "W"),
-        }.get(phase, ())
+        if self.signal_state == "green":
+            requested_phase = choose_phase(
+                self.queues,
+                second,
+                self.current_phase,
+                GA_QUEUE_WEIGHT,
+                GA_WAIT_WEIGHT,
+            )
+            if (
+                requested_phase != self.current_phase
+                and self.green_elapsed >= self.green_seconds
+            ):
+                self.next_phase = requested_phase
+                self.signal_state = "yellow"
+                self.transition_elapsed = 0
+                green_approaches = ()
+            else:
+                green_approaches = (
+                    ("N", "S") if self.current_phase == "NS" else ("E", "W")
+                )
+                self.green_elapsed += 1
+        elif self.signal_state == "yellow":
+            green_approaches = ()
+            self.transition_elapsed += 1
+            if self.transition_elapsed >= self.yellow_seconds:
+                self.signal_state = "all-red"
+                self.transition_elapsed = 0
+        else:
+            green_approaches = ()
+            self.transition_elapsed += 1
+            if self.transition_elapsed >= self.all_red_seconds:
+                self.current_phase = self.next_phase
+                self.signal_state = "green"
+                self.green_elapsed = 0
+                self.transition_elapsed = 0
+
+        self.signal_name, _ = self.current_signal()
 
         for approach in green_approaches:
-            if self.queues[approach]:
+            for lane in range(LANES_PER_APPROACH):
+                if not self.queues[approach]:
+                    break
+
                 arrival_second = self.queues[approach].pop(0)
                 self.served += 1
                 self.total_wait += second - arrival_second
@@ -114,6 +267,7 @@ class IntersectionView:
                     {
                         "approach": approach,
                         "destination": ROUTES[approach],
+                        "lane": lane,
                         "start_time": current_time,
                     }
                 )
@@ -136,17 +290,64 @@ class IntersectionView:
         if elapsed >= self.run_seconds + 0.9:
             self.start_time = None
             self.start_button.configure(state=tk.NORMAL, text="Finished")
+            for button in self.add_buttons.values():
+                button.configure(state=tk.DISABLED)
             self.animation_job = None
             return
 
         self.animation_job = self.root.after(33, self.animate)
 
-    def draw_signal(self, x, y, color):
+    def map_point(self, x, y):
+        center_x = 450
+        center_y = 320
+        scale = 0.78
+        angle = 0
+        offset_x = x - 410
+        offset_y = y - 282.5
+        return (
+            center_x
+            + scale * (offset_x * math.cos(angle) - offset_y * math.sin(angle)),
+            center_y
+            + scale * (offset_x * math.sin(angle) + offset_y * math.cos(angle)),
+        )
+
+    def draw_map_rectangle(self, x1, y1, x2, y2, **options):
+        points = [
+            self.map_point(x1, y1),
+            self.map_point(x2, y1),
+            self.map_point(x2, y2),
+            self.map_point(x1, y2),
+        ]
+        flattened = [coordinate for point in points for coordinate in point]
+        self.canvas.create_polygon(*flattened, **options)
+
+    def draw_map_line(self, *coordinates, **options):
+        points = [
+            self.map_point(coordinates[index], coordinates[index + 1])
+            for index in range(0, len(coordinates), 2)
+        ]
+        flattened = [coordinate for point in points for coordinate in point]
+        self.canvas.create_line(*flattened, **options)
+
+    def draw_map_text(self, x, y, **options):
+        self.canvas.create_text(*self.map_point(x, y), **options)
+
+    def draw_map_oval(self, x, y, radius, **options):
+        mapped_x, mapped_y = self.map_point(x, y)
+        mapped_radius = radius * 0.85
         self.canvas.create_oval(
-            x - 12,
-            y - 12,
-            x + 12,
-            y + 12,
+            mapped_x - mapped_radius,
+            mapped_y - mapped_radius,
+            mapped_x + mapped_radius,
+            mapped_y + mapped_radius,
+            **options,
+        )
+
+    def draw_signal(self, x, y, color):
+        self.draw_map_oval(
+            x,
+            y,
+            12,
             fill=color,
             outline="#111827",
             width=2,
@@ -158,7 +359,7 @@ class IntersectionView:
         else:
             bounds = (x - 16, y - 8, x + 16, y + 8)
 
-        self.canvas.create_rectangle(
+        self.draw_map_rectangle(
             *bounds,
             fill=color,
             outline="#111827",
@@ -166,62 +367,101 @@ class IntersectionView:
         )
 
     def draw_road(self):
-        self.canvas.create_rectangle(300, 60, 520, 505, fill="#374151", outline="")
-        self.canvas.create_rectangle(95, 175, 725, 395, fill="#374151", outline="")
+        for bounds in (
+            (70, 55, 250, 135),
+            (570, 55, 750, 135),
+            (70, 435, 250, 510),
+            (570, 435, 750, 510),
+        ):
+            self.draw_map_rectangle(*bounds, fill="#b9e39f", outline="")
 
-        for y in range(72, 490, 36):
-            self.canvas.create_line(410, y, 410, y + 18, fill="#f9fafb", width=3)
-        for x in range(108, 715, 36):
-            self.canvas.create_line(x, 284, x + 18, 284, fill="#f9fafb", width=3)
+        self.draw_map_rectangle(258, 43, 562, 522, fill="#e7e4dc", outline="")
+        self.draw_map_rectangle(48, 133, 772, 437, fill="#e7e4dc", outline="")
+        self.draw_map_rectangle(270, 55, 550, 510, fill="#8b9094", outline="")
+        self.draw_map_rectangle(60, 145, 760, 425, fill="#8b9094", outline="")
+        for x, y in ((160, 95), (660, 95), (160, 470), (660, 470)):
+            self.draw_map_oval(x, y, 18, fill="#a9d98d", outline="")
 
-        self.canvas.create_line(300, 165, 350, 165, fill="#f9fafb", width=3)
-        self.canvas.create_line(470, 165, 520, 165, fill="#f9fafb", width=3)
-        self.canvas.create_line(300, 405, 350, 405, fill="#f9fafb", width=3)
-        self.canvas.create_line(470, 405, 520, 405, fill="#f9fafb", width=3)
-        self.canvas.create_line(290, 175, 290, 225, fill="#f9fafb", width=3)
-        self.canvas.create_line(530, 175, 530, 225, fill="#f9fafb", width=3)
-        self.canvas.create_line(290, 345, 290, 395, fill="#f9fafb", width=3)
-        self.canvas.create_line(530, 345, 530, 395, fill="#f9fafb", width=3)
+        self.draw_map_line(340, 55, 340, 145, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(480, 55, 480, 145, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(340, 425, 340, 510, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(480, 425, 480, 510, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(60, 215, 270, 215, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(550, 215, 760, 215, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(60, 355, 270, 355, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(550, 355, 760, 355, fill="#f9fafb", width=2, dash=(10, 8))
 
-        self.canvas.create_text(410, 72, text="N", font=("Arial", 15, "bold"), fill="white")
-        self.canvas.create_text(410, 493, text="S", font=("Arial", 15, "bold"), fill="white")
-        self.canvas.create_text(105, 285, text="W", font=("Arial", 15, "bold"), fill="white")
-        self.canvas.create_text(715, 285, text="E", font=("Arial", 15, "bold"), fill="white")
+        self.draw_map_line(404, 55, 404, 145, fill="#eab308", width=3)
+        self.draw_map_line(416, 55, 416, 145, fill="#eab308", width=3)
+        self.draw_map_line(404, 425, 404, 510, fill="#eab308", width=3)
+        self.draw_map_line(416, 425, 416, 510, fill="#eab308", width=3)
+        self.draw_map_line(60, 279, 270, 279, fill="#eab308", width=3)
+        self.draw_map_line(60, 291, 270, 291, fill="#eab308", width=3)
+        self.draw_map_line(550, 279, 760, 279, fill="#eab308", width=3)
+        self.draw_map_line(550, 291, 760, 291, fill="#eab308", width=3)
+
+        self.draw_map_line(270, 145, 404, 145, fill="#f9fafb", width=3)
+        self.draw_map_line(416, 425, 550, 425, fill="#f9fafb", width=3)
+        self.draw_map_line(270, 291, 270, 425, fill="#f9fafb", width=3)
+        self.draw_map_line(550, 145, 550, 279, fill="#f9fafb", width=3)
 
     def draw_signals(self, phase):
-        north_south_color = "#22c55e" if phase == "NS" else "#eab308" if phase == "NS-yellow" else "#ef4444"
-        east_west_color = "#22c55e" if phase == "EW" else "#eab308" if phase == "EW-yellow" else "#ef4444"
+        north_south_color = (
+            "#22c55e"
+            if phase == "NS"
+            else "#eab308"
+            if phase == "NS-yellow"
+            else "#ef4444"
+        )
+        east_west_color = (
+            "#22c55e"
+            if phase == "EW"
+            else "#eab308"
+            if phase == "EW-yellow"
+            else "#ef4444"
+        )
 
-        self.draw_signal(390, 235, north_south_color)
-        self.draw_signal(430, 335, north_south_color)
-        self.draw_signal(350, 305, east_west_color)
-        self.draw_signal(470, 265, east_west_color)
+        self.draw_signal(360, 240, north_south_color)
+        self.draw_signal(460, 330, north_south_color)
+        self.draw_signal(365, 330, east_west_color)
+        self.draw_signal(455, 240, east_west_color)
+
+    def draw_crosswalks(self):
+        for x in range(270, 550, 12):
+            self.draw_map_rectangle(x, 110, x + 7, 145, fill="#f9fafb", outline="")
+            self.draw_map_rectangle(x, 425, x + 7, 460, fill="#f9fafb", outline="")
+        for y in range(145, 425, 12):
+            self.draw_map_rectangle(235, y, 270, y + 7, fill="#f9fafb", outline="")
+            self.draw_map_rectangle(550, y, 585, y + 7, fill="#f9fafb", outline="")
 
     def draw_queues(self):
         positions = {
-            "N": (385, 146, 0, -22, True),
-            "S": (435, 423, 0, 22, True),
-            "W": (276, 255, -35, 0, False),
-            "E": (544, 315, 35, 0, False),
+            "N": ((300, 138), (370, 138), True, 0, -30),
+            "S": ((450, 432), (520, 432), True, 0, 30),
+            "W": ((262, 320), (262, 390), False, -34, 0),
+            "E": ((650, 180), (650, 250), False, 34, 0),
         }
         colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
 
         for approach, queue in self.queues.items():
-            x, y, step_x, step_y, vertical = positions[approach]
-            for index in range(min(len(queue), 4)):
+            lane_a, lane_b, vertical, step_x, step_y = positions[approach]
+            for index in range(min(len(queue), 6)):
+                lane = index % LANES_PER_APPROACH
+                row = index // LANES_PER_APPROACH
+                x, y = (lane_a, lane_b)[lane]
                 self.draw_car(
-                    x + step_x * index,
-                    y + step_y * index,
+                    x + step_x * row,
+                    y + step_y * row,
                     colors[approach],
                     vertical,
                 )
 
     def draw_moving_cars(self, current_time):
         paths = {
-            "N": ((385, 165), (385, 405), True),
-            "S": ((435, 405), (435, 165), True),
-            "W": ((290, 255), (530, 255), False),
-            "E": ((530, 315), (290, 315), False),
+            "N": (((300, 145), (300, 425)), ((370, 145), (370, 425)), True),
+            "S": (((450, 425), (450, 145)), ((520, 425), (520, 145)), True),
+            "W": (((270, 320), (550, 320)), ((270, 390), (550, 390)), False),
+            "E": (((650, 180), (270, 180)), ((650, 250), (270, 250)), False),
         }
         colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
         still_moving = []
@@ -231,7 +471,8 @@ class IntersectionView:
             if progress >= 1:
                 continue
 
-            (start_x, start_y), (end_x, end_y), vertical = paths[car["approach"]]
+            path_a, path_b, vertical = paths[car["approach"]]
+            (start_x, start_y), (end_x, end_y) = (path_a, path_b)[car["lane"]]
             x = start_x + (end_x - start_x) * progress
             y = start_y + (end_y - start_y) * progress
             self.draw_car(x, y, colors[car["approach"]], vertical)
@@ -242,7 +483,7 @@ class IntersectionView:
     def draw(self, current_time):
         self.canvas.delete("all")
         self.canvas.create_text(
-            410,
+            450,
             28,
             text="Four-Way Intersection",
             font=("Arial", 20, "bold"),
@@ -250,15 +491,18 @@ class IntersectionView:
         )
         self.draw_road()
 
-        signal_name, phase = self.signal_for_second(self.current_second)
+        signal_name, phase = self.current_signal()
         self.draw_signals(phase)
+        self.draw_crosswalks()
         self.draw_queues()
         self.draw_moving_cars(current_time)
 
-        displayed_second = min(self.current_second + (1 if self.start_time else 0), self.run_seconds)
+        displayed_second = min(
+            self.current_second + (1 if self.start_time else 0), self.run_seconds
+        )
         self.canvas.create_text(
-            410,
-            523,
+            450,
+            622,
             text=f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}  ·  Arrived: {self.arrived}  ·  Served: {self.served}",
             font=("Arial", 13, "bold"),
             fill="#111827",
@@ -266,12 +510,11 @@ class IntersectionView:
 
         average_wait = self.total_wait / self.served if self.served else 0.0
         queue_text = "    ".join(
-            f"{approach}: {len(self.queues[approach])}"
-            for approach in APPROACHES
+            f"{approach}: {len(self.queues[approach])}" for approach in APPROACHES
         )
         self.canvas.create_text(
-            410,
-            551,
+            450,
+            652,
             text=f"Queues  {queue_text}  ·  Peak: {self.peak_queue}  ·  Avg. wait: {average_wait:.1f}s",
             font=("Arial", 10),
             fill="#374151",
@@ -283,7 +526,7 @@ def main():
         description="View a traffic intersection simulation."
     )
     parser.add_argument("trace", nargs="?")
-    parser.add_argument("--scenario", choices=SCENARIOS, default="north-south-heavy")
+    parser.add_argument("--scenario", choices=SCENARIOS)
     parser.add_argument("--seed", type=int, default=5100)
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--green", type=int, default=4)
@@ -297,12 +540,14 @@ def main():
             arrivals = read_arrivals(Path(args.trace), args.seconds)
         except (OSError, ValueError) as error:
             parser.error(str(error))
-    else:
+    elif args.scenario:
         arrivals = {}
         for second, approach in generate_arrivals(
             args.scenario, args.seconds, args.seed
         ):
             arrivals.setdefault(second, []).append(approach)
+    else:
+        arrivals = {}
 
     root = tk.Tk()
     IntersectionView(root, arrivals, args.seconds, args.green)
