@@ -3,10 +3,13 @@
 This project studies whether a Genetic Algorithm can tune an adaptive traffic
 signal policy for a simulated four-way intersection.
 
-The base version models one straight-through lane per approach. North and South
-share one green phase, and East and West share the other. Yellow and all-red
-intervals separate the green phases. Vehicles wait in queues and are released
-along their straight-through route when their approach has green.
+The intersection models two straight-through lanes for each incoming approach.
+North and South share one green phase, and East and West share the other. Yellow
+and all-red intervals separate the green phases. Each green approach can serve
+up to two queued vehicles per simulated second.
+
+Painted pedestrian crossing strips are shown on all four sides. Pedestrian
+arrivals, signals, and walking motion are not part of the simulation.
 
 Traffic inputs are synthetic. A seeded generator writes arrival times and
 approaches to CSV files. Reusing a trace lets controllers face the same traffic
@@ -35,19 +38,26 @@ arrival until release through the intersection.
 
 ## View the intersection
 
-Open a two-minute high-volume animation from the project root:
+Open the intersection from the project root and enter starting vehicle counts
+for North, South, East, and West. Start the run, then use each `+1` button to
+add vehicles manually while it is running. The adaptive controller uses the
+weights found by the Genetic Algorithm:
+
+```sh
+python3 -m visualization.intersection_view --seconds 120
+```
+
+The window shows the two signal phases, vehicles waiting in two lanes on each
+approach, and vehicles moving through their straight-through routes. The display refreshes
+about 30 times per second, and each simulated second lasts one real second. Use
+Start to run the scenario and Reset to replay it. For repeatable generated
+arrivals, provide a scenario and seed instead of entering counts:
 
 ```sh
 python3 -m visualization.intersection_view --seconds 120 --scenario north-south-heavy --seed 5100
 ```
 
-The window shows the two signal phases, vehicles waiting on each approach,
-and vehicles moving through their straight-through routes. The display refreshes
-about 30 times per second, and each simulated second lasts one real second. Use
-Start to run the scenario and Reset to replay it. The visual version currently
-demonstrates the fixed-time plan; adaptive control and GA weights remain
-available in the command-line simulator. To animate a CSV trace instead, pass
-its path before the options, for example:
+To animate a CSV trace, pass its path before the options, for example:
 
 ```sh
 python3 -m visualization.intersection_view data/example_arrivals.csv --seconds 24

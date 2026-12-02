@@ -5,6 +5,7 @@ from pathlib import Path
 from controller.adaptive import choose_phase
 
 APPROACHES = ("N", "S", "E", "W")
+LANES_PER_APPROACH = 2
 ROUTES = {
     "N": "S",
     "S": "N",
@@ -114,7 +115,10 @@ def simulate(
                 green_approaches = ()
 
         for approach in green_approaches:
-            if queues[approach]:
+            for _ in range(LANES_PER_APPROACH):
+                if not queues[approach]:
+                    break
+
                 arrival_second = queues[approach].pop(0)
                 destination = ROUTES[approach]
                 wait_seconds = second - arrival_second
