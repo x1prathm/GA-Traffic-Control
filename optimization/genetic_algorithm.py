@@ -4,8 +4,8 @@ import random
 from simulation.arrivals import SCENARIOS, generate_arrivals
 from simulation.intersection import simulate
 
-BASELINE = (2.0, 1.5)
-WEIGHT_LIMITS = (0.0, 10.0)
+BASELINE = (2.0 / 3.5, 1.5 / 3.5)
+WEIGHT_LIMITS = (0.0, 1.0)
 TRAINING_SEEDS = (0, 1, 2)
 
 
@@ -68,12 +68,8 @@ def create_population(size, generator):
     population = [BASELINE]
 
     while len(population) < size:
-        population.append(
-            (
-                generator.uniform(*WEIGHT_LIMITS),
-                generator.uniform(*WEIGHT_LIMITS),
-            )
-        )
+        queue_weight = generator.uniform(*WEIGHT_LIMITS)
+        population.append((queue_weight, 1 - queue_weight))
 
     return population
 
@@ -84,19 +80,17 @@ def select_parent(scored_population, generator):
 
 
 def make_child(first, second, mutation_rate, generator):
-    child = []
+    blend = generator.random()
+    queue_weight = blend * first[0] + (1 - blend) * second[0]
 
-    for first_weight, second_weight in zip(first, second):
-        blend = generator.random()
-        weight = blend * first_weight + (1 - blend) * second_weight
+    if generator.random() < mutation_rate:
+        queue_weight += generator.gauss(0, 0.15)
 
-        if generator.random() < mutation_rate:
-            weight += generator.gauss(0, 1.5)
-
-        weight = max(WEIGHT_LIMITS[0], min(WEIGHT_LIMITS[1], weight))
-        child.append(weight)
-
-    return tuple(child)
+    queue_weight = max(
+        WEIGHT_LIMITS[0], min(WEIGHT_LIMITS[1], queue_weight)
+    )
+    wait_weight = 1 - queue_weight
+    return queue_weight, wait_weight
 
 
 def search(run_seconds, population_size, generations, seed, mutation_rate):

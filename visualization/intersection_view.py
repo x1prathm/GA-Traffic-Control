@@ -17,7 +17,7 @@ from simulation.intersection import (
     read_arrivals,
 )
 
-GA_QUEUE_WEIGHT = 7.92
+GA_QUEUE_WEIGHT = 1.00
 GA_WAIT_WEIGHT = 0.00
 
 

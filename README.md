@@ -39,12 +39,13 @@ arrival until release through the intersection.
 ## View the intersection
 
 Open the intersection from the project root and enter starting vehicle counts
-for North, South, East, and West. Start the run, then use each `+1` button to
-add vehicles manually while it is running. The adaptive controller uses the
+for North, South, East, and West. The run duration defaults to 120 seconds and
+can be changed in the window. Start the run, then use each `+1` button to add
+vehicles manually while it is running. The adaptive controller uses the
 weights found by the Genetic Algorithm:
 
 ```sh
-python3 -m visualization.intersection_view --seconds 120
+python3 -m visualization.intersection_view
 ```
 
 The window shows the two signal phases, vehicles waiting in two lanes on each
@@ -62,6 +63,19 @@ To animate a CSV trace, pass its path before the options, for example:
 ```sh
 python3 -m visualization.intersection_view data/example_arrivals.csv --seconds 24
 ```
+
+## Compare controllers
+
+Run the fixed-time, default adaptive, and GA-weighted adaptive controllers on
+the same generated traces:
+
+```sh
+python3 -m optimization.evaluate_controllers
+```
+
+By default, the comparison uses five seeds per scenario, 300 simulated seconds
+per trace, and seeds 6300 through 6304. Use `--seeds`, `--first-seed`, or
+`--seconds` to change the evaluation range.
 
 Adaptive mode accepts queue and wait weights. The defaults are 2.0 and 1.5.
 For example, run the adaptive controller with a stronger wait-time preference:
