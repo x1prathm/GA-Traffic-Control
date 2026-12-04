@@ -343,11 +343,13 @@ class IntersectionView:
             **options,
         )
 
-    def draw_signal(self, x, y, color):
-        self.draw_map_oval(
-            x,
-            y,
-            12,
+    def draw_signal(self, x, y, color, vertical=False):
+        if vertical:
+            bounds = (x - 4, y - 22, x + 4, y + 22)
+        else:
+            bounds = (x - 22, y - 4, x + 22, y + 4)
+        self.draw_map_rectangle(
+            *bounds,
             fill=color,
             outline="#111827",
             width=2,
@@ -375,26 +377,26 @@ class IntersectionView:
         ):
             self.draw_map_rectangle(*bounds, fill="#b9e39f", outline="")
 
-        self.draw_map_rectangle(258, 43, 562, 522, fill="#e7e4dc", outline="")
+        self.draw_map_rectangle(258, -10, 562, 560, fill="#e7e4dc", outline="")
         self.draw_map_rectangle(48, 133, 772, 437, fill="#e7e4dc", outline="")
-        self.draw_map_rectangle(270, 55, 550, 510, fill="#8b9094", outline="")
+        self.draw_map_rectangle(270, 0, 550, 550, fill="#8b9094", outline="")
         self.draw_map_rectangle(60, 145, 760, 425, fill="#8b9094", outline="")
         for x, y in ((160, 95), (660, 95), (160, 470), (660, 470)):
             self.draw_map_oval(x, y, 18, fill="#a9d98d", outline="")
 
-        self.draw_map_line(340, 55, 340, 145, fill="#f9fafb", width=2, dash=(10, 8))
-        self.draw_map_line(480, 55, 480, 145, fill="#f9fafb", width=2, dash=(10, 8))
-        self.draw_map_line(340, 425, 340, 510, fill="#f9fafb", width=2, dash=(10, 8))
-        self.draw_map_line(480, 425, 480, 510, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(340, 0, 340, 110, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(480, 0, 480, 110, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(340, 460, 340, 550, fill="#f9fafb", width=2, dash=(10, 8))
+        self.draw_map_line(480, 460, 480, 550, fill="#f9fafb", width=2, dash=(10, 8))
         self.draw_map_line(60, 215, 270, 215, fill="#f9fafb", width=2, dash=(10, 8))
         self.draw_map_line(550, 215, 760, 215, fill="#f9fafb", width=2, dash=(10, 8))
         self.draw_map_line(60, 355, 270, 355, fill="#f9fafb", width=2, dash=(10, 8))
         self.draw_map_line(550, 355, 760, 355, fill="#f9fafb", width=2, dash=(10, 8))
 
-        self.draw_map_line(404, 55, 404, 145, fill="#eab308", width=3)
-        self.draw_map_line(416, 55, 416, 145, fill="#eab308", width=3)
-        self.draw_map_line(404, 425, 404, 510, fill="#eab308", width=3)
-        self.draw_map_line(416, 425, 416, 510, fill="#eab308", width=3)
+        self.draw_map_line(404, 0, 404, 110, fill="#eab308", width=3)
+        self.draw_map_line(416, 0, 416, 110, fill="#eab308", width=3)
+        self.draw_map_line(404, 460, 404, 550, fill="#eab308", width=3)
+        self.draw_map_line(416, 460, 416, 550, fill="#eab308", width=3)
         self.draw_map_line(60, 279, 270, 279, fill="#eab308", width=3)
         self.draw_map_line(60, 291, 270, 291, fill="#eab308", width=3)
         self.draw_map_line(550, 279, 760, 279, fill="#eab308", width=3)
@@ -421,10 +423,15 @@ class IntersectionView:
             else "#ef4444"
         )
 
-        self.draw_signal(360, 240, north_south_color)
-        self.draw_signal(460, 330, north_south_color)
-        self.draw_signal(365, 330, east_west_color)
-        self.draw_signal(455, 240, east_west_color)
+        signal_heads = (
+            ((300, 470), (370, 470), north_south_color, False),
+            ((450, 100), (520, 100), north_south_color, False),
+            ((595, 320), (595, 390), east_west_color, True),
+            ((225, 180), (225, 250), east_west_color, True),
+        )
+        for lane_a, lane_b, color, vertical in signal_heads:
+            self.draw_signal(*lane_a, color, vertical)
+            self.draw_signal(*lane_b, color, vertical)
 
     def draw_crosswalks(self):
         for x in range(270, 550, 12):
@@ -436,10 +443,10 @@ class IntersectionView:
 
     def draw_queues(self):
         positions = {
-            "N": ((300, 138), (370, 138), True, 0, -30),
-            "S": ((450, 432), (520, 432), True, 0, 30),
-            "W": ((262, 320), (262, 390), False, -34, 0),
-            "E": ((650, 180), (650, 250), False, 34, 0),
+            "N": ((300, 90), (370, 90), True, 0, -30),
+            "S": ((450, 478), (520, 478), True, 0, 30),
+            "W": ((218, 320), (218, 390), False, -34, 0),
+            "E": ((602, 180), (602, 250), False, 34, 0),
         }
         colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
 
@@ -458,10 +465,10 @@ class IntersectionView:
 
     def draw_moving_cars(self, current_time):
         paths = {
-            "N": (((300, 145), (300, 425)), ((370, 145), (370, 425)), True),
-            "S": (((450, 425), (450, 145)), ((520, 425), (520, 145)), True),
-            "W": (((270, 320), (550, 320)), ((270, 390), (550, 390)), False),
-            "E": (((650, 180), (270, 180)), ((650, 250), (270, 250)), False),
+            "N": (((300, 110), (300, 460)), ((370, 110), (370, 460)), True),
+            "S": (((450, 460), (450, 110)), ((520, 460), (520, 110)), True),
+            "W": (((235, 320), (585, 320)), ((235, 390), (585, 390)), False),
+            "E": (((585, 180), (235, 180)), ((585, 250), (235, 250)), False),
         }
         colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
         still_moving = []
@@ -492,8 +499,8 @@ class IntersectionView:
         self.draw_road()
 
         signal_name, phase = self.current_signal()
-        self.draw_signals(phase)
         self.draw_crosswalks()
+        self.draw_signals(phase)
         self.draw_queues()
         self.draw_moving_cars(current_time)
 
