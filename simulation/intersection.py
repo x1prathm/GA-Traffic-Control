@@ -2,7 +2,7 @@ import argparse
 import csv
 from pathlib import Path
 
-from controller.adaptive import choose_phase
+from controller.adaptive import DEFAULT_MAX_GREEN_SECONDS, choose_next_phase
 
 APPROACHES = ("N", "S", "E", "W")
 LANES_PER_APPROACH = 2
@@ -45,7 +45,15 @@ def simulate(
     queue_weight=2.0,
     wait_weight=1.5,
     show_events=True,
+    max_green_seconds=None,
 ):
+    if max_green_seconds is None:
+        max_green_seconds = max(green_seconds, DEFAULT_MAX_GREEN_SECONDS)
+    if max_green_seconds < green_seconds:
+        raise ValueError(
+            "Maximum green duration must be at least the minimum duration."
+        )
+
     yellow_seconds = 1
     all_red_seconds = 1
     cycle_seconds = 2 * (green_seconds + yellow_seconds + all_red_seconds)
@@ -68,15 +76,18 @@ def simulate(
 
         if adaptive:
             if signal_state == "green":
-                requested_phase = choose_phase(
+                requested_phase = choose_next_phase(
                     queues,
                     second,
                     current_phase,
+                    green_elapsed,
+                    green_seconds,
+                    max_green_seconds,
                     queue_weight,
                     wait_weight,
                 )
 
-                if requested_phase != current_phase and green_elapsed >= green_seconds:
+                if requested_phase != current_phase:
                     next_phase = requested_phase
                     signal_state = "yellow"
                     transition_elapsed = 0
@@ -157,13 +168,21 @@ def main():
     )
     parser.add_argument("--seconds", type=int, default=24)
     parser.add_argument("--green", type=int, default=4)
+    parser.add_argument("--max-green", type=int)
     parser.add_argument("--adaptive", action="store_true")
     parser.add_argument("--queue-weight", type=float, default=2.0)
     parser.add_argument("--wait-weight", type=float, default=1.5)
     args = parser.parse_args()
 
-    if args.seconds < 1 or args.green < 1:
-        parser.error("Run duration and green duration must be positive.")
+    max_green_seconds = (
+        max(args.green, DEFAULT_MAX_GREEN_SECONDS)
+        if args.max_green is None
+        else args.max_green
+    )
+    if args.seconds < 1 or args.green < 1 or max_green_seconds < args.green:
+        parser.error(
+            "Run duration must be positive and max green must be at least --green."
+        )
     if args.queue_weight < 0 or args.wait_weight < 0:
         parser.error("Adaptive weights cannot be negative.")
 
@@ -176,6 +195,7 @@ def main():
             args.adaptive,
             args.queue_weight,
             args.wait_weight,
+            max_green_seconds=max_green_seconds,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))
