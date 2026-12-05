@@ -8,7 +8,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from controller.adaptive import choose_phase  # noqa: I001
+from controller.adaptive import (
+    DEFAULT_MAX_GREEN_SECONDS,
+    choose_next_phase,
+)  # noqa: I001
 from simulation.arrivals import SCENARIOS, generate_arrivals
 from simulation.intersection import (
     APPROACHES,
@@ -22,11 +25,12 @@ GA_WAIT_WEIGHT = 0.00
 
 
 class IntersectionView:
-    def __init__(self, root, arrivals, run_seconds, green_seconds):
+    def __init__(self, root, arrivals, run_seconds, green_seconds, max_green_seconds):
         self.root = root
         self.arrivals = arrivals
         self.run_seconds = run_seconds
         self.green_seconds = green_seconds
+        self.max_green_seconds = max_green_seconds
         self.yellow_seconds = 1
         self.all_red_seconds = 1
         self.cycle_seconds = 2 * (green_seconds + 2)
@@ -218,17 +222,17 @@ class IntersectionView:
             self.arrived += 1
 
         if self.signal_state == "green":
-            requested_phase = choose_phase(
+            requested_phase = choose_next_phase(
                 self.queues,
                 second,
                 self.current_phase,
+                self.green_elapsed,
+                self.green_seconds,
+                self.max_green_seconds,
                 GA_QUEUE_WEIGHT,
                 GA_WAIT_WEIGHT,
             )
-            if (
-                requested_phase != self.current_phase
-                and self.green_elapsed >= self.green_seconds
-            ):
+            if requested_phase != self.current_phase:
                 self.next_phase = requested_phase
                 self.signal_state = "yellow"
                 self.transition_elapsed = 0
@@ -537,10 +541,18 @@ def main():
     parser.add_argument("--seed", type=int, default=5100)
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--green", type=int, default=4)
+    parser.add_argument("--max-green", type=int)
     args = parser.parse_args()
 
-    if args.seconds < 1 or args.green < 1:
-        parser.error("Run duration and green duration must be positive.")
+    max_green_seconds = (
+        max(args.green, DEFAULT_MAX_GREEN_SECONDS)
+        if args.max_green is None
+        else args.max_green
+    )
+    if args.seconds < 1 or args.green < 1 or max_green_seconds < args.green:
+        parser.error(
+            "Run duration must be positive and max green must be at least --green."
+        )
 
     if args.trace:
         try:
@@ -557,7 +569,7 @@ def main():
         arrivals = {}
 
     root = tk.Tk()
-    IntersectionView(root, arrivals, args.seconds, args.green)
+    IntersectionView(root, arrivals, args.seconds, args.green, max_green_seconds)
     root.mainloop()
 
 
