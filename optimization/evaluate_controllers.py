@@ -5,10 +5,16 @@ from simulation.intersection import simulate
 
 BASELINE_WEIGHTS = (2.0 / 3.5, 1.5 / 3.5)
 GA_WEIGHTS = (1.0, 0.0)
+# Timing-gene result: GA search seeds 5100-5500 chose the 4 s lower bound.
+GA_TIMING_MIN_GREEN = 4
+# Sensitivity row: same GA weights with a longer minimum green (not GA-selected).
+LONG_MIN_GREEN = 8
 CONTROLLERS = (
-    ("Fixed-time", False, BASELINE_WEIGHTS),
-    ("Default adaptive", True, BASELINE_WEIGHTS),
-    ("GA adaptive", True, GA_WEIGHTS),
+    ("Fixed-time", False, BASELINE_WEIGHTS, 4),
+    ("Default adaptive", True, BASELINE_WEIGHTS, 4),
+    ("GA adaptive", True, GA_WEIGHTS, 4),
+    ("GA + timing", True, GA_WEIGHTS, GA_TIMING_MIN_GREEN),
+    (f"GA, {LONG_MIN_GREEN} s min green", True, GA_WEIGHTS, LONG_MIN_GREEN),
 )
 
 
@@ -51,23 +57,24 @@ def print_result(label, result):
 
 
 def evaluate(run_seconds, seeds):
-    overall = {name: empty_results() for name, _, _ in CONTROLLERS}
+    overall = {name: empty_results() for name, _, _, _ in CONTROLLERS}
 
     for scenario in SCENARIOS:
-        scenario_results = {name: empty_results() for name, _, _ in CONTROLLERS}
+        scenario_results = {name: empty_results() for name, _, _, _ in CONTROLLERS}
 
         for seed in seeds:
             arrivals = {}
             for second, approach in generate_arrivals(scenario, run_seconds, seed):
                 arrivals.setdefault(second, []).append(approach)
 
-            for name, adaptive, weights in CONTROLLERS:
+            for name, adaptive, weights, min_green in CONTROLLERS:
                 result = simulate(
                     arrivals,
                     run_seconds,
                     adaptive=adaptive,
                     queue_weight=weights[0],
                     wait_weight=weights[1],
+                    green_seconds=min_green,
                     show_events=False,
                 )
                 add_result(scenario_results[name], result)
@@ -75,12 +82,12 @@ def evaluate(run_seconds, seeds):
 
         print(f"\n{scenario} ({len(seeds)} seeds)")
         print(f"{'Controller':<22} {'Arrived':>6} {'Served':>6} {'Left':>6} {'Avg wait':>9} {'Peak avg':>9} {'Fitness':>9}")
-        for name, _, _ in CONTROLLERS:
+        for name, _, _, _ in CONTROLLERS:
             print_result(name, scenario_results[name])
 
     print(f"\nOverall ({len(SCENARIOS) * len(seeds)} traces)")
     print(f"{'Controller':<22} {'Arrived':>6} {'Served':>6} {'Left':>6} {'Avg wait':>9} {'Peak avg':>9} {'Fitness':>9}")
-    for name, _, _ in CONTROLLERS:
+    for name, _, _, _ in CONTROLLERS:
         print_result(name, overall[name])
 
 

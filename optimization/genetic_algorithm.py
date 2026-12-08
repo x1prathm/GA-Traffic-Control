@@ -4,8 +4,10 @@ import random
 from simulation.arrivals import SCENARIOS, generate_arrivals
 from simulation.intersection import simulate
 
-BASELINE = (2.0 / 3.5, 1.5 / 3.5)
+DEFAULT_MIN_GREEN = 4
+BASELINE = (2.0 / 3.5, 1.5 / 3.5, DEFAULT_MIN_GREEN)
 WEIGHT_LIMITS = (0.0, 1.0)
+MIN_GREEN_LIMITS = (4, 12)
 TRAINING_SEEDS = (0, 1, 2)
 
 
@@ -28,7 +30,7 @@ def make_training_traces(run_seconds, seed):
 
 
 def evaluate(weights, traces, run_seconds):
-    queue_weight, wait_weight = weights
+    queue_weight, wait_weight, min_green = weights
     arrived = 0
     served = 0
     remaining = 0
@@ -41,6 +43,7 @@ def evaluate(weights, traces, run_seconds):
             adaptive=True,
             queue_weight=queue_weight,
             wait_weight=wait_weight,
+            green_seconds=min_green,
             show_events=False,
         )
         arrived += result["arrived"]
@@ -69,7 +72,8 @@ def create_population(size, generator):
 
     while len(population) < size:
         queue_weight = generator.uniform(*WEIGHT_LIMITS)
-        population.append((queue_weight, 1 - queue_weight))
+        min_green = generator.randint(*MIN_GREEN_LIMITS)
+        population.append((queue_weight, 1 - queue_weight, min_green))
 
     return population
 
@@ -90,7 +94,14 @@ def make_child(first, second, mutation_rate, generator):
         WEIGHT_LIMITS[0], min(WEIGHT_LIMITS[1], queue_weight)
     )
     wait_weight = 1 - queue_weight
-    return queue_weight, wait_weight
+
+    green_blend = blend * first[2] + (1 - blend) * second[2]
+    if generator.random() < mutation_rate:
+        green_blend += generator.gauss(0, 1.5)
+    min_green = round(
+        max(MIN_GREEN_LIMITS[0], min(MIN_GREEN_LIMITS[1], green_blend))
+    )
+    return queue_weight, wait_weight, min_green
 
 
 def search(run_seconds, population_size, generations, seed, mutation_rate):
@@ -175,12 +186,12 @@ def main():
     print(f"Training traces: {len(traces)}")
     print(
         f"Baseline weights: queue={BASELINE[0]:.2f}, "
-        f"wait={BASELINE[1]:.2f}"
+        f"wait={BASELINE[1]:.2f}, min green={BASELINE[2]} s"
     )
     print(f"Baseline fitness: {baseline_result['fitness']:.3f}")
     print(
         f"Best GA weights: queue={best_weights[0]:.2f}, "
-        f"wait={best_weights[1]:.2f}"
+        f"wait={best_weights[1]:.2f}, min green={best_weights[2]} s"
     )
     print(f"Best GA fitness: {best_result['fitness']:.3f}")
     print(
