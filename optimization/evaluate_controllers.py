@@ -5,15 +5,13 @@ from simulation.intersection import simulate
 
 BASELINE_WEIGHTS = (2.0 / 3.5, 1.5 / 3.5)
 GA_WEIGHTS = (1.0, 0.0)
-# Timing-gene result: GA search seeds 5100-5500 chose the 4 s lower bound.
-GA_TIMING_MIN_GREEN = 4
+
 # Sensitivity row: same GA weights with a longer minimum green (not GA-selected).
 LONG_MIN_GREEN = 8
 CONTROLLERS = (
     ("Fixed-time", False, BASELINE_WEIGHTS, 4),
     ("Default adaptive", True, BASELINE_WEIGHTS, 4),
     ("GA adaptive", True, GA_WEIGHTS, 4),
-    ("GA + timing", True, GA_WEIGHTS, GA_TIMING_MIN_GREEN),
     (f"GA, {LONG_MIN_GREEN} s min green", True, GA_WEIGHTS, LONG_MIN_GREEN),
 )
 
