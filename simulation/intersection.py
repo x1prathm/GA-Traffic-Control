@@ -162,6 +162,8 @@ def simulate(
         "total_wait_seconds": total_wait_seconds,
         "average_wait_seconds": average_wait_seconds,
         "max_wait_seconds": max_wait_seconds,
+        # Time already spent waiting by cars still queued when the run ends.
+        "remaining_wait_seconds": sum(remaining_waits),
         "peak_queue": peak_queue,
     }
 

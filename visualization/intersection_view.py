@@ -22,6 +22,7 @@ from simulation.intersection import (
 
 GA_QUEUE_WEIGHT = 0.70
 GA_WAIT_WEIGHT = 0.30
+APPROACH_NAMES = {"N": "North", "S": "South", "E": "East", "W": "West"}
 
 
 class IntersectionView:
@@ -31,6 +32,35 @@ class IntersectionView:
     MUTED = "#4b5563"
     BLUE = "#2563eb"
     MAP_SCALE = 0.9
+
+    # Vehicle drawing, in map units. Each approach has two straight-through
+    # lanes. A lane is described by the centre of its front queue slot, just
+    # behind the zebra crossing, and the direction its cars travel.
+    VEHICLE_LANES = {
+        "N": (((305, 92), (372, 92)), (0, 1)),
+        "S": (((448, 478), (515, 478)), (0, -1)),
+        "W": (((217, 323), (217, 390)), (1, 0)),
+        "E": (((603, 180), (603, 247)), (-1, 0)),
+    }
+    # Queued rows that fit on each approach road before the road ends.
+    QUEUE_ROWS = {"N": 3, "S": 2, "W": 4, "E": 4}
+    CAR_LENGTH = 28
+    CAR_WIDTH = 16
+    CAR_SPACING = CAR_LENGTH + 8  # an 8-unit gap between cars
+    # Cars leave the picture here: past the far zebra crossing but before
+    # the far-side traffic lights, so a car never covers a light.
+    EXIT_DISTANCE = 356
+    CAR_ACCELERATION_SECONDS = 0.5
+    CAR_CRUISE_SPEED = 200  # map units per second; a crossing takes ~2 s
+    CAR_COLORS = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
+    # Where the "+N more" note for cars beyond the drawn queue goes, on the
+    # grass beside each approach.
+    HIDDEN_COUNT_LABELS = {
+        "N": (246, 62, "ne"),
+        "S": (574, 503, "sw"),
+        "W": (74, 442, "nw"),
+        "E": (746, 128, "se"),
+    }
 
     def __init__(self, root, arrivals, run_seconds, green_seconds, max_green_seconds):
         self.root = root
@@ -103,56 +133,89 @@ class IntersectionView:
             background=[("disabled", "#9ca3af"), ("active", "#1d4ed8")],
             foreground=[("disabled", "#f9fafb")],
         )
+        style.configure("Add.TButton", padding=(4, 3), font=("Arial", 10, "bold"))
+        # Keep the starting counts readable after Start locks the inputs.
+        style.map("TSpinbox", foreground=[("disabled", self.TEXT)])
+        style.configure(
+            "RowTitle.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.TEXT,
+            font=("Arial", 10, "bold"),
+        )
+        style.configure(
+            "Name.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.MUTED,
+            font=("Arial", 10),
+        )
+        style.configure(
+            "Value.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.TEXT,
+            font=("Arial", 11, "bold"),
+        )
 
-        layout = ttk.Frame(root, style="App.TFrame", padding=(24, 18))
+        layout = ttk.Frame(root, style="App.TFrame", padding=(24, 14))
         layout.pack(fill=tk.BOTH, expand=True)
 
         heading = ttk.Frame(layout, style="App.TFrame")
-        heading.pack(fill=tk.X, pady=(0, 14))
+        heading.pack(fill=tk.X, pady=(0, 10))
+        title_block = ttk.Frame(heading, style="App.TFrame")
+        title_block.pack(side=tk.LEFT)
         ttk.Label(
-            heading,
+            title_block,
             text="Four-Way Intersection",
             style="App.TLabel",
-            font=("Arial", 22, "bold"),
+            font=("Arial", 20, "bold"),
         ).pack(anchor=tk.W)
         ttk.Label(
-            heading,
-            text="Set starting traffic, then use +1 to add vehicles while the adaptive signals run.",
+            title_block,
+            text="Set the starting vehicles and press Start. Use +1 to add vehicles while the adaptive signals run.",
             style="App.TLabel",
             font=("Arial", 10),
-        ).pack(anchor=tk.W, pady=(3, 0))
+        ).pack(anchor=tk.W, pady=(2, 0))
+        ttk.Label(
+            heading,
+            text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
+            style="App.TLabel",
+            font=("Arial", 10),
+        ).pack(side=tk.RIGHT, anchor=tk.S)
 
-        input_panel = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 12))
-        input_panel.pack(fill=tk.X, pady=(0, 12))
+        input_panel = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 10))
+        input_panel.pack(fill=tk.X, pady=(0, 10))
         ttk.Label(
             input_panel,
             text="Starting vehicles",
             style="Surface.TLabel",
             font=("Arial", 10, "bold"),
-        ).pack(side=tk.LEFT, padx=(0, 12))
+        ).pack(side=tk.LEFT, padx=(0, 14))
 
         for approach in APPROACHES:
             group = ttk.Frame(input_panel, style="Surface.TFrame")
-            group.pack(side=tk.LEFT, padx=5)
+            group.pack(side=tk.LEFT, padx=(0, 14))
             ttk.Label(
                 group,
-                text=approach,
+                text=APPROACH_NAMES[approach],
                 style="Surface.TLabel",
                 font=("Arial", 10, "bold"),
-            ).pack(
-                side=tk.LEFT, padx=3
-            )
+            ).pack(side=tk.LEFT, padx=(0, 5))
             count = tk.StringVar(value="0")
             self.count_inputs[approach] = count
             count_spinbox = ttk.Spinbox(
-                group, from_=0, to=100, width=4, textvariable=count
+                group,
+                from_=0,
+                to=100,
+                width=4,
+                textvariable=count,
+                font=("Arial", 11),
             )
             count_spinbox.pack(side=tk.LEFT)
             self.count_spinboxes[approach] = count_spinbox
             add_button = ttk.Button(
                 group,
                 text="+1",
-                style="App.TButton",
+                width=3,
+                style="Add.TButton",
                 command=lambda direction=approach: self.add_vehicle(direction),
                 state=tk.DISABLED,
             )
@@ -160,12 +223,13 @@ class IntersectionView:
             self.add_buttons[approach] = add_button
 
         duration_group = ttk.Frame(input_panel, style="Surface.TFrame")
-        duration_group.pack(side=tk.RIGHT, padx=(12, 0))
+        duration_group.pack(side=tk.RIGHT)
         ttk.Label(
             duration_group,
             text="Duration (seconds)",
             style="Surface.TLabel",
-        ).pack(side=tk.LEFT, padx=3)
+            font=("Arial", 10, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
         self.duration_input = tk.StringVar(value=str(run_seconds))
         self.duration_spinbox = ttk.Spinbox(
             duration_group,
@@ -173,8 +237,81 @@ class IntersectionView:
             to=3600,
             width=6,
             textvariable=self.duration_input,
+            font=("Arial", 11),
         )
         self.duration_spinbox.pack(side=tk.LEFT)
+
+        # The dashboard is packed at the bottom before the canvas so that a
+        # short window shrinks the map instead of hiding Start and Reset.
+        dashboard = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 10))
+        dashboard.pack(side=tk.BOTTOM, fill=tk.X)
+        status_row = ttk.Frame(dashboard, style="Surface.TFrame")
+        status_row.pack(fill=tk.X)
+        self.status_label = ttk.Label(
+            status_row,
+            text="Second 0 / 120  ·  North-South green",
+            style="Signal.TLabel",
+            width=34,
+        )
+        self.status_label.pack(side=tk.LEFT)
+        self.reset_button = ttk.Button(
+            status_row,
+            text="Reset",
+            style="App.TButton",
+            command=self.reset,
+        )
+        self.reset_button.pack(side=tk.RIGHT)
+        self.start_button = ttk.Button(
+            status_row,
+            text="Start simulation",
+            style="Primary.TButton",
+            command=self.start,
+        )
+        self.start_button.pack(side=tk.RIGHT, padx=(0, 8))
+        progress_group = ttk.Frame(status_row, style="Surface.TFrame")
+        progress_group.pack(side=tk.LEFT, padx=(16, 12))
+        ttk.Label(
+            progress_group, text="Progress", style="Name.Surface.TLabel"
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self.progress = ttk.Progressbar(
+            progress_group, maximum=100, mode="determinate", length=160
+        )
+        self.progress.pack(side=tk.LEFT)
+        self.progress_label = ttk.Label(
+            progress_group, text="0%", style="Value.Surface.TLabel", width=5
+        )
+        self.progress_label.pack(side=tk.LEFT, padx=(6, 0))
+
+        readout_grid = ttk.Frame(dashboard, style="Surface.TFrame")
+        readout_grid.pack(fill=tk.X, pady=(8, 0))
+        self.readouts = {}
+        self._readout_text = {}
+        readout_rows = (
+            (
+                "Traffic",
+                ("Arrived", "Served", "Peak queue", "Avg. wait", "Longest wait"),
+            ),
+            ("Queues", tuple(APPROACH_NAMES[approach] for approach in APPROACHES)),
+            (
+                "Signal timing",
+                ("Green elapsed", "Min green", "Max green", "Yellow", "All-red"),
+            ),
+        )
+        for row, (title, names) in enumerate(readout_rows):
+            ttk.Label(
+                readout_grid, text=title, style="RowTitle.Surface.TLabel"
+            ).grid(row=row, column=0, sticky=tk.W, padx=(0, 16), pady=2)
+            for column, name in enumerate(names, start=1):
+                cell = ttk.Frame(readout_grid, style="Surface.TFrame")
+                cell.grid(row=row, column=column, sticky=tk.W, padx=(0, 18), pady=2)
+                ttk.Label(cell, text=name, style="Name.Surface.TLabel").pack(
+                    side=tk.LEFT, padx=(0, 5)
+                )
+                value = ttk.Label(
+                    cell, text="0", style="Value.Surface.TLabel", width=5
+                )
+                value.pack(side=tk.LEFT)
+                self.readouts[name] = value
 
         self.canvas = tk.Canvas(
             layout,
@@ -185,67 +322,7 @@ class IntersectionView:
         )
         self.canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
-        dashboard = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 12))
-        dashboard.pack(fill=tk.X)
-        status_row = ttk.Frame(dashboard, style="Surface.TFrame")
-        status_row.pack(fill=tk.X)
-        self.status_label = ttk.Label(
-            status_row,
-            text="Second 0 / 120  ·  North-South green",
-            style="Surface.TLabel",
-            font=("Arial", 12, "bold"),
-        )
-        self.status_label.pack(side=tk.LEFT)
-        self.progress = ttk.Progressbar(
-            status_row, maximum=100, mode="determinate", length=180
-        )
-        self.progress.pack(side=tk.RIGHT, padx=(12, 0))
-
-        self.metric_label = ttk.Label(
-            dashboard,
-            text="Arrived 0  ·  Served 0  ·  Peak queue 0  ·  Average wait 0.0s",
-            style="Muted.Surface.TLabel",
-            font=("Arial", 10),
-        )
-        self.metric_label.pack(anchor=tk.W, pady=(7, 0))
-        self.queue_label = ttk.Label(
-            dashboard,
-            text="Queues   N 0     S 0     E 0     W 0",
-            style="Muted.Surface.TLabel",
-            font=("Arial", 10),
-        )
-        self.queue_label.pack(anchor=tk.W, pady=(4, 0))
-        self.timing_label = ttk.Label(
-            dashboard,
-            text="Signal timing   Green 0s · min 4s · max 15s · Yellow 1s · All-red 1s",
-            style="Muted.Surface.TLabel",
-            font=("Arial", 9),
-        )
-        self.timing_label.pack(anchor=tk.W, pady=(4, 0))
-
-        controls = ttk.Frame(layout, style="App.TFrame")
-        controls.pack(fill=tk.X, pady=(12, 0))
-        self.start_button = ttk.Button(
-            controls,
-            text="Start simulation",
-            style="Primary.TButton",
-            command=self.start,
-        )
-        self.start_button.pack(side=tk.LEFT, padx=(0, 8))
-        self.reset_button = ttk.Button(
-            controls,
-            text="Reset",
-            style="App.TButton",
-            command=self.reset,
-        )
-        self.reset_button.pack(side=tk.LEFT)
-        ttk.Label(
-            controls,
-            text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
-            style="App.TLabel",
-        ).pack(side=tk.RIGHT)
-
-        self.root.minsize(900, 850)
+        self.root.minsize(1000, 620)
         self.canvas.bind("<Configure>", self.on_canvas_resize)
         self.draw(time.monotonic())
 
@@ -412,20 +489,32 @@ class IntersectionView:
 
         while self.next_second <= target_second:
             self.current_second = self.next_second
-            self.process_second(self.next_second, current_time)
+            # Stamp departures with the time this second was due, so cars in
+            # a lane stay evenly spaced even when a frame arrives late.
+            self.process_second(self.next_second, self.start_time + self.next_second)
             self.next_second += 1
 
         self.draw(current_time)
 
         if elapsed >= self.run_seconds + 0.9:
             self.start_time = None
-            self.start_button.configure(state=tk.NORMAL, text="Finished")
+            # Start cannot rerun a finished scenario; Reset is the way to replay.
+            self.start_button.configure(state=tk.DISABLED, text="Finished")
             for button in self.add_buttons.values():
                 button.configure(state=tk.DISABLED)
             self.animation_job = None
+            self.finish_moving_cars()
             return
 
         self.animation_job = self.root.after(33, self.animate)
+
+    def finish_moving_cars(self):
+        """After the run ends, keep drawing until released cars have left."""
+        if not self.moving_cars:
+            self.animation_job = None
+            return
+        self.draw(time.monotonic())
+        self.animation_job = self.root.after(33, self.finish_moving_cars)
 
     def map_point(self, x, y):
         center_x, center_y, scale = self._map_geometry
@@ -496,10 +585,12 @@ class IntersectionView:
         )
 
     def draw_car(self, x, y, color, vertical):
+        half_length = self.CAR_LENGTH / 2
+        half_width = self.CAR_WIDTH / 2
         if vertical:
-            bounds = (x - 8, y - 16, x + 8, y + 16)
+            bounds = (x - half_width, y - half_length, x + half_width, y + half_length)
         else:
-            bounds = (x - 16, y - 8, x + 16, y + 8)
+            bounds = (x - half_length, y - half_width, x + half_length, y + half_width)
 
         self.draw_map_rectangle(
             *bounds,
@@ -581,51 +672,82 @@ class IntersectionView:
             self.draw_map_rectangle(235, y, 270, y + 7, fill="#f9fafb", outline="")
             self.draw_map_rectangle(550, y, 585, y + 7, fill="#f9fafb", outline="")
 
-    def draw_queues(self):
-        positions = {
-            "N": ((300, 90), (370, 90), True, 0, -30),
-            "S": ((450, 478), (520, 478), True, 0, 30),
-            "W": ((218, 320), (218, 390), False, -34, 0),
-            "E": ((602, 180), (602, 250), False, 34, 0),
-        }
-        colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
+    def lane_point(self, approach, lane, distance):
+        """Map position of a car `distance` units past its lane's front slot."""
+        slots, (step_x, step_y) = self.VEHICLE_LANES[approach]
+        x, y = slots[lane]
+        return x + step_x * distance, y + step_y * distance
+
+    def travel_distance(self, seconds):
+        """How far a released car has driven: it speeds up, then holds speed."""
+        if seconds <= 0:
+            return 0.0
+        speed = self.CAR_CRUISE_SPEED
+        ramp = self.CAR_ACCELERATION_SECONDS
+        if seconds < ramp:
+            return speed * seconds * seconds / (2 * ramp)
+        return speed * (seconds - ramp / 2)
+
+    def draw_vehicles(self, current_time):
+        # Moving cars are placed first so queued cars can stay behind them.
+        still_moving = []
+        last_moving = {}
+        for car in self.moving_cars:
+            distance = self.travel_distance(current_time - car["start_time"])
+            if distance >= self.EXIT_DISTANCE:
+                continue
+            still_moving.append(car)
+            approach, lane = car["approach"], car["lane"]
+            key = (approach, lane)
+            last_moving[key] = min(distance, last_moving.get(key, distance))
+            self.draw_car(
+                *self.lane_point(approach, lane, distance),
+                self.CAR_COLORS[approach],
+                approach in ("N", "S"),
+            )
+        self.moving_cars = still_moving
 
         for approach, queue in self.queues.items():
-            lane_a, lane_b, vertical, step_x, step_y = positions[approach]
-            for index in range(min(len(queue), 6)):
+            rows = self.QUEUE_ROWS[approach]
+            shown = min(len(queue), rows * LANES_PER_APPROACH)
+            farthest_back = -(rows - 1) * self.CAR_SPACING
+            car_ahead = {
+                lane: last_moving.get((approach, lane))
+                for lane in range(LANES_PER_APPROACH)
+            }
+            for index in range(shown):
                 lane = index % LANES_PER_APPROACH
                 row = index // LANES_PER_APPROACH
-                x, y = (lane_a, lane_b)[lane]
+                distance = -row * self.CAR_SPACING
+                # Stay a full car gap behind the car ahead, so the queue
+                # creeps forward smoothly as the front car pulls away.
+                if car_ahead[lane] is not None:
+                    distance = min(distance, car_ahead[lane] - self.CAR_SPACING)
+                car_ahead[lane] = distance
+                # A car still creeping in from beyond the road edge is not drawn yet.
+                if distance < farthest_back:
+                    continue
                 self.draw_car(
-                    x + step_x * row,
-                    y + step_y * row,
-                    colors[approach],
-                    vertical,
+                    *self.lane_point(approach, lane, distance),
+                    self.CAR_COLORS[approach],
+                    approach in ("N", "S"),
                 )
 
-    def draw_moving_cars(self, current_time):
-        paths = {
-            "N": (((300, 110), (300, 460)), ((370, 110), (370, 460)), True),
-            "S": (((450, 460), (450, 110)), ((520, 460), (520, 110)), True),
-            "W": (((235, 320), (585, 320)), ((235, 390), (585, 390)), False),
-            "E": (((585, 180), (235, 180)), ((585, 250), (235, 250)), False),
-        }
-        colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
-        still_moving = []
+            hidden = len(queue) - shown
+            if hidden > 0:
+                self.draw_hidden_count(approach, hidden)
 
-        for car in self.moving_cars:
-            progress = (current_time - car["start_time"]) / 0.85
-            if progress >= 1:
-                continue
-
-            path_a, path_b, vertical = paths[car["approach"]]
-            (start_x, start_y), (end_x, end_y) = (path_a, path_b)[car["lane"]]
-            x = start_x + (end_x - start_x) * progress
-            y = start_y + (end_y - start_y) * progress
-            self.draw_car(x, y, colors[car["approach"]], vertical)
-            still_moving.append(car)
-
-        self.moving_cars = still_moving
+    def draw_hidden_count(self, approach, hidden):
+        x, y, anchor = self.HIDDEN_COUNT_LABELS[approach]
+        _, _, scale = self._map_geometry
+        self.draw_map_text(
+            x,
+            y,
+            text=f"+{hidden} more",
+            anchor=anchor,
+            fill=self.TEXT,
+            font=("Arial", max(8, round(10 * scale / self.MAP_SCALE)), "bold"),
+        )
 
     def draw(self, current_time):
         self.canvas.delete("all")
@@ -634,11 +756,13 @@ class IntersectionView:
         signal_name, phase = self.current_signal()
         self.draw_crosswalks()
         self.draw_signals(phase)
-        self.draw_queues()
-        self.draw_moving_cars(current_time)
+        self.draw_vehicles(current_time)
 
+        # Once a run has begun, the screen shows the end of the latest second.
+        # Using next_second (not start_time) keeps "120 / 120" after it finishes.
         displayed_second = min(
-            self.current_second + (1 if self.start_time else 0), self.run_seconds
+            self.current_second + (1 if self.next_second > 0 else 0),
+            self.run_seconds,
         )
         average_wait = self.total_wait / self.served if self.served else 0.0
         queued_max_wait = max(
@@ -670,29 +794,33 @@ class IntersectionView:
                 font=("Arial", 11, "bold"),
             )
             self._signal_style_colors = signal_colors
-        self.metric_label.configure(
-            text=f"Arrived {self.arrived}  ·  Served {self.served}  ·  Peak queue {self.peak_queue}  ·  Avg. wait {average_wait:.1f}s  ·  Longest wait {longest_wait}s"
+        readout_text = {
+            "Arrived": str(self.arrived),
+            "Served": str(self.served),
+            "Peak queue": str(self.peak_queue),
+            "Avg. wait": f"{average_wait:.1f} s",
+            "Longest wait": f"{longest_wait} s",
+            # During yellow and all-red no phase is green, so show a dash.
+            "Green elapsed": (
+                f"{self.green_elapsed} s" if self.signal_state == "green" else "—"
+            ),
+            "Min green": f"{self.green_seconds} s",
+            "Max green": f"{self.max_green_seconds} s",
+            "Yellow": f"{self.yellow_seconds} s",
+            "All-red": f"{self.all_red_seconds} s",
+        }
+        for approach in APPROACHES:
+            readout_text[APPROACH_NAMES[approach]] = str(len(self.queues[approach]))
+        for name, text in readout_text.items():
+            if self._readout_text.get(name) != text:
+                self.readouts[name].configure(text=text)
+                self._readout_text[name] = text
+
+        percent = (
+            round(100 * displayed_second / self.run_seconds) if self.run_seconds else 0
         )
-        queue_text = "     ".join(
-            f"{approach} {len(self.queues[approach])}" for approach in APPROACHES
-        )
-        self.queue_label.configure(text=f"Queues   {queue_text}")
-        if self.signal_state == "green":
-            timing_text = (
-                f"Green elapsed {self.green_elapsed}s  ·  "
-                f"minimum {self.green_seconds}s  ·  "
-                f"maximum {self.max_green_seconds}s"
-            )
-        elif self.signal_state == "yellow":
-            timing_text = f"Yellow transition  ·  {self.yellow_seconds}s"
-        else:
-            timing_text = f"All-red transition  ·  {self.all_red_seconds}s"
-        self.timing_label.configure(text=f"Signal timing   {timing_text}")
-        self.progress.configure(
-            value=(100 * displayed_second / self.run_seconds)
-            if self.run_seconds
-            else 0
-        )
+        self.progress.configure(value=percent)
+        self.progress_label.configure(text=f"{percent}%")
 
     def on_canvas_resize(self, _event):
         self._map_geometry = self.map_geometry(_event.width, _event.height)
