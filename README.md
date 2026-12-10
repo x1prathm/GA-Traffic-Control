@@ -137,6 +137,29 @@ To run it with the VS Code Python shortcut, open
 run directly with `python3 experiments/timing_experiment.py` from the project
 root.
 
+## Compare leftover-vehicle penalties on denser traffic
+
+Run the penalty and traffic-density experiment from the project root:
+
+```sh
+python3 -m experiments.penalty_density_experiment
+```
+
+It runs every controller from `optimization/evaluate_controllers.py` on the
+same seeded traces at 1x, 2x, and 3x the normal arrival probabilities, for
+300-second and 900-second runs (seeds 7000-7009 for each of the four
+scenarios, so 40 traces per condition). Each controller's results are scored
+with four penalties for vehicles still waiting when the run ends: none, a flat
+10 seconds (the current GA fitness), a flat 30 seconds, and the time each
+leftover vehicle had already waited. The output is a set of Markdown tables
+and a trace-by-trace comparison, and the full run takes a few seconds. Use
+`--seeds` to change how many seeds run per scenario; the same seeds are used
+for every condition. Results and their limits are written up in
+`docs/project-tracking.md`.
+
+For this experiment, `generate_arrivals()` accepts a `density` multiplier. Its
+default of 1.0 produces the original traces.
+
 ## Generate repeatable traffic
 
 The generator supports balanced traffic, heavier North-South traffic, an
@@ -185,6 +208,8 @@ comparison between controllers or a claim about real traffic.
   minimum green duration over repeatable training traces.
 - `experiments/timing_experiment.py` compares minimum green durations from 4
   through 12 seconds on shared synthetic traffic traces.
+- `experiments/penalty_density_experiment.py` compares penalties for vehicles
+  left waiting across denser traffic and longer runs.
 
 ## Project sequence
 
