@@ -27,15 +27,18 @@ python3 -m simulation.intersection --adaptive
 
 The first command shows how the CSV rows are assigned to approach queues. The
 second command runs fixed-time control. The third runs adaptive control, which
-uses current queue lengths and oldest waits to request a phase. Both modes use
+uses current queue lengths with a smaller bonus for the oldest wait to request
+a phase. Every ten seconds of oldest wait adds one vehicle-equivalent before
+its wait weight is applied. Both modes use
 four-second minimum green periods and pass through one yellow second and one
 all-red second when switching phases. Vehicles are enqueued before that
 second's green service. Each green approach can release up to one vehicle from
 each of its two lanes per simulated second.
 
-The program reports arrivals, vehicles served, vehicles remaining, total and
-average waiting time, and peak queue size. Waiting time is measured from
-arrival until release through the intersection.
+The program reports arrivals, vehicles served, vehicles remaining, total,
+average, and longest waiting time, and peak queue size. Waiting time is
+measured from arrival until release through the intersection; vehicles still
+queued at the end count toward the longest-wait measurement.
 
 ## View the intersection
 
@@ -55,9 +58,10 @@ That shortcut runs the currently open Python file. The terminal command above
 works from the project root as well.
 
 The window shows the two signal phases, vehicles waiting in two lanes on each
-approach, and vehicles moving through their straight-through routes. The display refreshes
-about 30 times per second, and each simulated second lasts one real second. Use
-Start to run the scenario and Reset to replay it. For repeatable generated
+approach, and vehicles moving through their straight-through routes. Its
+statistics include the longest current wait. The display refreshes about 30
+times per second, and each simulated second lasts one real second. Use Start to
+run the scenario and Reset to replay it. For repeatable generated
 arrivals, provide a scenario and seed instead of entering counts:
 
 ```sh
@@ -102,13 +106,15 @@ Run the first Genetic Algorithm search from the project root:
 python3 -m optimization.genetic_algorithm --seconds 300 --population 20 --generations 20 --seed 5100
 ```
 
-Each candidate contains queue and wait weights between 0 and 1 that sum to 1,
-plus a minimum green duration from 4 to 12 seconds. The search uses balanced,
+Each candidate contains queue and wait weights that sum to 1, with queue weight
+at least 0.70 so queue length stays the stronger signal, plus a minimum green
+duration from 4 to 12 seconds. The search uses balanced,
 North-South-heavy, East-West-burst, and rush-hour traffic, with three repeatable
 seeds for each scenario. Candidates are ranked by total served waiting time
-per arrival plus a ten-point penalty for each remaining vehicle, normalized
-by total arrivals. The hand-written weights and 4-second minimum green are
-included in the starting population as the baseline candidate.
+per arrival, a ten-point penalty for each remaining vehicle normalized by
+arrivals, and a 0.25-weighted average of each run's longest wait. The hand-
+written fairness weights (0.70 queue, 0.30 wait) and 4-second minimum green
+are included in the starting population as the baseline candidate.
 
 The training score is a search objective, not the final evaluation. Compare
 the selected parameters against the fixed-time and hand-written adaptive
