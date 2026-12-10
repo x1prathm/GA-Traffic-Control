@@ -28,9 +28,10 @@ python3 -m simulation.intersection --adaptive
 The first command shows how the CSV rows are assigned to approach queues. The
 second command runs fixed-time control. The third runs adaptive control, which
 uses current queue lengths and oldest waits to request a phase. Both modes use
-four-second green periods and pass through one yellow second and one all-red
-second when switching phases. Vehicles are enqueued before that second's green
-service. At most one vehicle from each green approach is released per second.
+four-second minimum green periods and pass through one yellow second and one
+all-red second when switching phases. Vehicles are enqueued before that
+second's green service. Each green approach can release up to one vehicle from
+each of its two lanes per simulated second.
 
 The program reports arrivals, vehicles served, vehicles remaining, total and
 average waiting time, and peak queue size. Waiting time is measured from
@@ -47,6 +48,11 @@ weights found by the Genetic Algorithm:
 ```sh
 python3 -m visualization.intersection_view
 ```
+
+To launch it with the VS Code Python shortcut, open
+`visualization/intersection_view.py` in the editor and press `Ctrl+Cmd+5`.
+That shortcut runs the currently open Python file. The terminal command above
+works from the project root as well.
 
 The window shows the two signal phases, vehicles waiting in two lanes on each
 approach, and vehicles moving through their straight-through routes. The display refreshes
@@ -67,7 +73,8 @@ python3 -m visualization.intersection_view data/example_arrivals.csv --seconds 2
 ## Compare controllers
 
 Run the fixed-time, default adaptive, and GA-weighted adaptive controllers on
-the same generated traces:
+the same generated traces. The comparison also reports an 8-second minimum-
+green sensitivity case:
 
 ```sh
 python3 -m optimization.evaluate_controllers
@@ -95,16 +102,34 @@ Run the first Genetic Algorithm search from the project root:
 python3 -m optimization.genetic_algorithm --seconds 300 --population 20 --generations 20 --seed 5100
 ```
 
-Each candidate contains a queue weight and a wait weight from 0 to 10. The
-search uses balanced, North-South-heavy, East-West-burst, and rush-hour traffic,
-with three repeatable seeds for each scenario. Candidates are ranked by total
-served waiting time per arrival plus a ten-point penalty for each remaining
-vehicle, normalized by total arrivals. The hand-written weights are included
-in the starting population so the search has a baseline candidate.
+Each candidate contains queue and wait weights between 0 and 1 that sum to 1,
+plus a minimum green duration from 4 to 12 seconds. The search uses balanced,
+North-South-heavy, East-West-burst, and rush-hour traffic, with three repeatable
+seeds for each scenario. Candidates are ranked by total served waiting time
+per arrival plus a ten-point penalty for each remaining vehicle, normalized
+by total arrivals. The hand-written weights and 4-second minimum green are
+included in the starting population as the baseline candidate.
 
 The training score is a search objective, not the final evaluation. Compare
-the selected weights against the fixed-time and hand-written adaptive policies
-on separate seeds before drawing conclusions.
+the selected parameters against the fixed-time and hand-written adaptive
+policies on separate seeds before drawing conclusions.
+
+Run the signal fairness regression checks from the project root with:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Run the minimum-green sensitivity experiment with:
+
+```sh
+python3 -m experiments.timing_experiment
+```
+
+To run it with the VS Code Python shortcut, open
+`experiments/timing_experiment.py` and press `Ctrl+Cmd+5`. It also works when
+run directly with `python3 experiments/timing_experiment.py` from the project
+root.
 
 ## Generate repeatable traffic
 
@@ -137,8 +162,8 @@ fixed-time baseline results were:
 
 | Scenario | Arrived | Served | Remaining | Total wait | Average wait | Peak queue |
 |---|---:|---:|---:|---:|---:|---:|
-| Balanced | 134 | 129 | 5 | 414 seconds | 3.2 seconds | 5 cars |
-| Rush hour | 161 | 155 | 6 | 568 seconds | 3.7 seconds | 7 cars |
+| Balanced | 134 | 130 | 4 | 368 seconds | 2.8 seconds | 5 cars |
+| Rush hour | 161 | 156 | 5 | 453 seconds | 2.9 seconds | 7 cars |
 
 These figures describe those specific generated traces. They are not a
 comparison between controllers or a claim about real traffic.
@@ -150,8 +175,10 @@ comparison between controllers or a claim about real traffic.
 - `simulation/arrivals.py` generates seeded synthetic traffic CSV data.
 - `simulation/intersection.py` runs fixed-time or adaptive control and reports metrics.
 - `controller/adaptive.py` scores phase demand using queue length and oldest wait.
-- `optimization/genetic_algorithm.py` searches queue and wait weights over
-  repeatable training traces.
+- `optimization/genetic_algorithm.py` searches queue and wait weights plus
+  minimum green duration over repeatable training traces.
+- `experiments/timing_experiment.py` compares minimum green durations from 4
+  through 12 seconds on shared synthetic traffic traces.
 
 ## Project sequence
 
