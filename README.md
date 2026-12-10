@@ -59,9 +59,10 @@ works from the project root as well.
 
 The window shows the two signal phases, vehicles waiting in two lanes on each
 approach, and vehicles moving through their straight-through routes. Its
-statistics include the longest current wait. The display refreshes about 30
-times per second, and each simulated second lasts one real second. Use Start to
-run the scenario and Reset to replay it. For repeatable generated
+statistics show arrivals, vehicles served, queues, peak queue, and average
+wait. The display refreshes about 30 times per second, and each simulated
+second lasts one real second. Use Start to run the scenario and Reset to replay
+it. For repeatable generated
 arrivals, provide a scenario and seed instead of entering counts:
 
 ```sh

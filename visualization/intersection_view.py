@@ -53,15 +53,6 @@ class IntersectionView:
     CAR_ACCELERATION_SECONDS = 0.5
     CAR_CRUISE_SPEED = 200  # map units per second; a crossing takes ~2 s
     CAR_COLORS = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
-    # Where the "+N more" note for cars beyond the drawn queue goes, on the
-    # grass beside each approach.
-    HIDDEN_COUNT_LABELS = {
-        "N": (246, 62, "ne"),
-        "S": (574, 503, "sw"),
-        "W": (74, 442, "nw"),
-        "E": (746, 128, "se"),
-    }
-
     def __init__(self, root, arrivals, run_seconds, green_seconds, max_green_seconds):
         self.root = root
         self.arrivals = arrivals
@@ -241,78 +232,43 @@ class IntersectionView:
         )
         self.duration_spinbox.pack(side=tk.LEFT)
 
-        # The dashboard is packed at the bottom before the canvas so that a
-        # short window shrinks the map instead of hiding Start and Reset.
+        # Keep a compact, familiar summary below the map.
         dashboard = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 10))
         dashboard.pack(side=tk.BOTTOM, fill=tk.X)
         status_row = ttk.Frame(dashboard, style="Surface.TFrame")
         status_row.pack(fill=tk.X)
         self.status_label = ttk.Label(
             status_row,
-            text="Second 0 / 120  ·  North-South green",
-            style="Signal.TLabel",
-            width=34,
+            text="Second 0 / 120  ·  North-South green  ·  Arrived: 0  ·  Served: 0",
+            style="Surface.TLabel",
+            font=("Arial", 12, "bold"),
         )
         self.status_label.pack(side=tk.LEFT)
-        self.reset_button = ttk.Button(
-            status_row,
-            text="Reset",
-            style="App.TButton",
-            command=self.reset,
+
+        self.queue_label = ttk.Label(
+            dashboard,
+            text="Queues  N: 0  S: 0  E: 0  W: 0  ·  Peak: 0  ·  Avg. wait: 0.0s",
+            style="Muted.Surface.TLabel",
+            font=("Arial", 10),
         )
-        self.reset_button.pack(side=tk.RIGHT)
+        self.queue_label.pack(anchor=tk.W, pady=(5, 0))
+
+        controls = ttk.Frame(dashboard, style="Surface.TFrame")
+        controls.pack(fill=tk.X, pady=(8, 0))
         self.start_button = ttk.Button(
-            status_row,
+            controls,
             text="Start simulation",
             style="Primary.TButton",
             command=self.start,
         )
-        self.start_button.pack(side=tk.RIGHT, padx=(0, 8))
-        progress_group = ttk.Frame(status_row, style="Surface.TFrame")
-        progress_group.pack(side=tk.LEFT, padx=(16, 12))
-        ttk.Label(
-            progress_group, text="Progress", style="Name.Surface.TLabel"
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self.progress = ttk.Progressbar(
-            progress_group, maximum=100, mode="determinate", length=160
+        self.start_button.pack(side=tk.LEFT, padx=(0, 8))
+        self.reset_button = ttk.Button(
+            controls,
+            text="Reset",
+            style="App.TButton",
+            command=self.reset,
         )
-        self.progress.pack(side=tk.LEFT)
-        self.progress_label = ttk.Label(
-            progress_group, text="0%", style="Value.Surface.TLabel", width=5
-        )
-        self.progress_label.pack(side=tk.LEFT, padx=(6, 0))
-
-        readout_grid = ttk.Frame(dashboard, style="Surface.TFrame")
-        readout_grid.pack(fill=tk.X, pady=(8, 0))
-        self.readouts = {}
-        self._readout_text = {}
-        readout_rows = (
-            (
-                "Traffic",
-                ("Arrived", "Served", "Peak queue", "Avg. wait", "Longest wait"),
-            ),
-            ("Queues", tuple(APPROACH_NAMES[approach] for approach in APPROACHES)),
-            (
-                "Signal timing",
-                ("Green elapsed", "Min green", "Max green", "Yellow", "All-red"),
-            ),
-        )
-        for row, (title, names) in enumerate(readout_rows):
-            ttk.Label(
-                readout_grid, text=title, style="RowTitle.Surface.TLabel"
-            ).grid(row=row, column=0, sticky=tk.W, padx=(0, 16), pady=2)
-            for column, name in enumerate(names, start=1):
-                cell = ttk.Frame(readout_grid, style="Surface.TFrame")
-                cell.grid(row=row, column=column, sticky=tk.W, padx=(0, 18), pady=2)
-                ttk.Label(cell, text=name, style="Name.Surface.TLabel").pack(
-                    side=tk.LEFT, padx=(0, 5)
-                )
-                value = ttk.Label(
-                    cell, text="0", style="Value.Surface.TLabel", width=5
-                )
-                value.pack(side=tk.LEFT)
-                self.readouts[name] = value
-
+        self.reset_button.pack(side=tk.LEFT)
         self.canvas = tk.Canvas(
             layout,
             width=900,
@@ -733,22 +689,6 @@ class IntersectionView:
                     approach in ("N", "S"),
                 )
 
-            hidden = len(queue) - shown
-            if hidden > 0:
-                self.draw_hidden_count(approach, hidden)
-
-    def draw_hidden_count(self, approach, hidden):
-        x, y, anchor = self.HIDDEN_COUNT_LABELS[approach]
-        _, _, scale = self._map_geometry
-        self.draw_map_text(
-            x,
-            y,
-            text=f"+{hidden} more",
-            anchor=anchor,
-            fill=self.TEXT,
-            font=("Arial", max(8, round(10 * scale / self.MAP_SCALE)), "bold"),
-        )
-
     def draw(self, current_time):
         self.canvas.delete("all")
         self.draw_road()
@@ -765,62 +705,22 @@ class IntersectionView:
             self.run_seconds,
         )
         average_wait = self.total_wait / self.served if self.served else 0.0
-        queued_max_wait = max(
-            (
-                displayed_second - arrival_second
-                for queue in self.queues.values()
-                for arrival_second in queue
-            ),
-            default=0,
-        )
-        longest_wait = max(self.max_wait, queued_max_wait)
         self.status_label.configure(
-            text=f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}",
-            style="Signal.TLabel",
-        )
-        signal_colors = (
-            ("#dcfce7", "#166534")
-            if "green" in signal_name
-            else ("#fef3c7", "#92400e")
-            if "yellow" in signal_name
-            else ("#fee2e2", "#991b1b")
-        )
-        if signal_colors != self._signal_style_colors:
-            self.style.configure(
-                "Signal.TLabel",
-                background=signal_colors[0],
-                foreground=signal_colors[1],
-                padding=(10, 6),
-                font=("Arial", 11, "bold"),
+            text=(
+                f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}  ·  "
+                f"Arrived: {self.arrived}  ·  Served: {self.served}"
             )
-            self._signal_style_colors = signal_colors
-        readout_text = {
-            "Arrived": str(self.arrived),
-            "Served": str(self.served),
-            "Peak queue": str(self.peak_queue),
-            "Avg. wait": f"{average_wait:.1f} s",
-            "Longest wait": f"{longest_wait} s",
-            # During yellow and all-red no phase is green, so show a dash.
-            "Green elapsed": (
-                f"{self.green_elapsed} s" if self.signal_state == "green" else "—"
-            ),
-            "Min green": f"{self.green_seconds} s",
-            "Max green": f"{self.max_green_seconds} s",
-            "Yellow": f"{self.yellow_seconds} s",
-            "All-red": f"{self.all_red_seconds} s",
-        }
-        for approach in APPROACHES:
-            readout_text[APPROACH_NAMES[approach]] = str(len(self.queues[approach]))
-        for name, text in readout_text.items():
-            if self._readout_text.get(name) != text:
-                self.readouts[name].configure(text=text)
-                self._readout_text[name] = text
-
-        percent = (
-            round(100 * displayed_second / self.run_seconds) if self.run_seconds else 0
         )
-        self.progress.configure(value=percent)
-        self.progress_label.configure(text=f"{percent}%")
+        queue_text = "  ".join(
+            f"{APPROACH_NAMES[approach]}: {len(self.queues[approach])}"
+            for approach in APPROACHES
+        )
+        self.queue_label.configure(
+            text=(
+                f"Queues  {queue_text}  ·  Peak: {self.peak_queue}  ·  "
+                f"Avg. wait: {average_wait:.1f}s"
+            )
+        )
 
     def on_canvas_resize(self, _event):
         self._map_geometry = self.map_geometry(_event.width, _event.height)
