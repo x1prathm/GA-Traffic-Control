@@ -5,10 +5,12 @@ from simulation.arrivals import SCENARIOS, generate_arrivals
 from simulation.intersection import simulate
 
 DEFAULT_MIN_GREEN = 4
-BASELINE = (2.0 / 3.5, 1.5 / 3.5, DEFAULT_MIN_GREEN)
-WEIGHT_LIMITS = (0.0, 1.0)
+BASELINE = (0.7, 0.3, DEFAULT_MIN_GREEN)
+# Keep queue length as the dominant signal; wait age is a bounded bonus.
+WEIGHT_LIMITS = (0.7, 1.0)
 MIN_GREEN_LIMITS = (4, 12)
 TRAINING_SEEDS = (0, 1, 2)
+MAX_WAIT_FITNESS_WEIGHT = 0.25
 
 
 def make_training_traces(run_seconds, seed):
@@ -35,6 +37,7 @@ def evaluate(weights, traces, run_seconds):
     served = 0
     remaining = 0
     total_wait_seconds = 0
+    total_trace_max_wait_seconds = 0
 
     for _, _, arrivals_by_second in traces:
         result = simulate(
@@ -50,10 +53,16 @@ def evaluate(weights, traces, run_seconds):
         served += result["served"]
         remaining += result["remaining"]
         total_wait_seconds += result["total_wait_seconds"]
+        total_trace_max_wait_seconds += result["max_wait_seconds"]
 
     average_served_wait = total_wait_seconds / served if served else 0.0
+    average_max_wait = (
+        total_trace_max_wait_seconds / len(traces) if traces else 0.0
+    )
     fitness = (
-        total_wait_seconds / arrived + 10 * remaining / arrived
+        total_wait_seconds / arrived
+        + 10 * remaining / arrived
+        + MAX_WAIT_FITNESS_WEIGHT * average_max_wait
         if arrived
         else 0.0
     )
@@ -61,6 +70,7 @@ def evaluate(weights, traces, run_seconds):
     return {
         "fitness": fitness,
         "average_served_wait": average_served_wait,
+        "average_max_wait": average_max_wait,
         "arrived": arrived,
         "served": served,
         "remaining": remaining,
@@ -197,6 +207,10 @@ def main():
     print(
         f"Average served wait: "
         f"{best_result['average_served_wait']:.2f} seconds"
+    )
+    print(
+        f"Average per-run longest wait: "
+        f"{best_result['average_max_wait']:.2f} seconds"
     )
     print(
         f"Cars remaining: {best_result['remaining']} of "

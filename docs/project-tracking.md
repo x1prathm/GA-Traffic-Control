@@ -18,20 +18,24 @@
 | Project scope | Defined | Crosswalks are static markings only. Active pedestrian behavior and emergency-vehicle priority are out of scope. |
 | Safety fallback | Not implemented | A signal fallback mode remains a possible future improvement. |
 | Signal fairness checks | Complete | Regression checks cover minimum green, the 15-second opposing-phase cap, empty opposing queues, and yellow/all-red transitions. |
+| Wait-time fairness | Implemented and compared | Oldest wait adds a small scaled bonus; GA fitness penalizes long waits and queue length remains the stronger weighted signal. |
 | Project tracking | Current | Results, limitations, and remaining project refinements are recorded below. |
 
 ## Experiment setup
 
 - Run length: 300 simulated seconds per trace.
 - Training: 12 synthetic traces (four scenarios, three seeds per scenario).
-- Current two-lane GA result: queue weight **1.00**, wait weight **0.00**; the GA searches relative priorities that sum to one.
-- Training average served wait for search seed **5100**: **2.64 seconds**; **21 cars remained of 2,323 arrivals** across the training traces.
+- Current two-lane GA result: queue weight **0.70**, wait weight **0.30**, minimum green **4 seconds**; queue weight is constrained to stay at least 0.70.
+- Training average served wait for search seed **5100**: **2.78 seconds**; **26 cars remained of 2,323 arrivals** across the training traces. Average per-run longest wait was **8.25 seconds**.
 - Default adaptive weights: queue weight **2.00**, wait weight **1.50**.
 - Held-out test seeds: **6200**, **6201**, **6202**, and **6203** for rush-hour, balanced, north-south-heavy, and east-west-burst respectively.
 - Each controller was run against the same CSV within a scenario, making the comparison within each row repeatable and fair.
 - Two-lane evaluation: 20 traces, 300 simulated seconds each, with held-out seeds **6300–6304** in every scenario.
 
-## GA search-seed results
+## Earlier GA search-seed results
+
+These searches predate the wait-age scaling and longest-wait fitness term
+described later in this document.
 
 Each search used its own 12 generated training traces. Fitness values are
 comparable within each row, not across different search seeds.
@@ -67,11 +71,12 @@ not evaluate the current two-lane service capacity.
 | East-West-burst | Default adaptive | 233 | 231 | 2 | 1028 | 4.5 | 13 |
 | East-West-burst | GA weights | 233 | 230 | 3 | 988 | 4.3 | 14 |
 
-## Two-lane held-out results
+## Two-lane held-out results before wait-fairness update
 
-These results use five new seeds per scenario. Each controller received the
-same generated traces. Average peak queue is averaged over the five traces;
-fitness uses pooled waiting time and remaining vehicles.
+These results use five new seeds per scenario, before the wait-fairness update.
+Each controller received the same generated traces. Average peak queue is
+averaged over the five traces; the earlier fitness used pooled waiting time
+and remaining vehicles without a longest-wait term.
 
 | Scenario | Controller | Arrived | Served | Remaining | Avg. served wait (s) | Avg. peak queue | Fitness |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -139,6 +144,30 @@ real intersection. The timing gene, comparative results, and sensitivity
 experiment are documented in the sections below. No pedestrian behavior or
 emergency-vehicle priority is included in scope.
 
+## Wait-time fairness update (December 2026)
+
+The adaptive controller now adds the oldest vehicle's wait divided by ten to
+the phase score before applying the wait weight. At the GA's fairness weights
+(0.70 queue, 0.30 wait), the wait bonus can help break close choices while
+queue length remains the stronger weighted input. The GA is restricted to queue
+weights of at least 0.70 and its fitness now includes 0.25 times each run's
+longest wait, averaged across training traces. Longest wait includes vehicles
+still queued when a run ends. The GUI shows the longest current wait during a
+run.
+
+The updated GA search (seed 5100, 20 candidates, 20 generations, 12 training
+traces) retained the baseline fairness weights of **0.70 queue, 0.30 wait**
+and a **4-second minimum green**. On the same 20 held-out traces used for the
+prior two-lane comparison (300 seconds each, seeds 6300–6304 per scenario),
+queue-only weights had an average served wait of **2.61 s**, average longest
+wait of **9.25 s**, and **20** vehicles left at the end. Fairness weights had
+an average served wait of **2.85 s**, average longest wait of **8.25 s**, and
+**17** vehicles left. The revised fitness was **4.959** for queue-only and
+**4.946** for fairness weights. This is a modest fairness tradeoff: the longest
+wait improved by one second and three fewer vehicles remained, while average
+served wait increased by about 0.24 seconds. It is still a synthetic
+simulation result and does not predict real-world signal performance.
+
 
 ## Controller comparison
 The four controllers were evaluated using the same generated traffic traces to provide a controlled comparison.
@@ -176,7 +205,9 @@ The Genetic Algorithm (GA) now optimizes three parameters: queue weight, waiting
 
 The minimum green duration is passed to the adaptive controller through `simulate(green_seconds=...)`. The baseline uses 4 seconds. The maximum-green fairness cap remains 15 seconds, and yellow/all-red transitions are preserved.
 
-### Minimum-green sensitivity experiment
+### Earlier minimum-green sensitivity experiment
+
+This experiment used the pre-fairness queue-only GA weights and fitness score.
 
 A controlled sensitivity experiment evaluated nine minimum-green settings using:
 

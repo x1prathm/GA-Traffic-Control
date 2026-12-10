@@ -3,7 +3,7 @@ import math
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,11 +20,18 @@ from simulation.intersection import (
     read_arrivals,
 )
 
-GA_QUEUE_WEIGHT = 1.00
-GA_WAIT_WEIGHT = 0.00
+GA_QUEUE_WEIGHT = 0.70
+GA_WAIT_WEIGHT = 0.30
 
 
 class IntersectionView:
+    BACKGROUND = "#f3f4f6"
+    SURFACE = "#ffffff"
+    TEXT = "#111827"
+    MUTED = "#4b5563"
+    BLUE = "#2563eb"
+    MAP_SCALE = 0.9
+
     def __init__(self, root, arrivals, run_seconds, green_seconds, max_green_seconds):
         self.root = root
         self.arrivals = arrivals
@@ -36,6 +43,7 @@ class IntersectionView:
         self.cycle_seconds = 2 * (green_seconds + 2)
         self.queues = {approach: [] for approach in APPROACHES}
         self.count_inputs = {}
+        self.count_spinboxes = {}
         self.add_buttons = {}
         self.moving_cars = []
         self.next_second = 0
@@ -49,87 +57,196 @@ class IntersectionView:
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
+        self.max_wait = 0
         self.peak_queue = 0
         self.start_time = None
         self.animation_job = None
+        self._map_geometry = (450, 280, self.MAP_SCALE)
+        self._signal_style_colors = None
 
         self.root.title("GA Traffic Control — Intersection Simulation")
-        self.root.configure(bg="#f3f4f6")
-        self.root.resizable(False, False)
+        self.root.configure(bg=self.BACKGROUND)
+        self.root.resizable(True, True)
 
-        input_row = tk.Frame(root, bg="#f3f4f6")
-        input_row.pack(pady=(14, 4))
-        tk.Label(
-            input_row,
-            text="Starting cars",
-            bg="#f3f4f6",
-            fg="#111827",
+        style = ttk.Style(root)
+        self.style = style
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("App.TFrame", background=self.BACKGROUND)
+        style.configure("Surface.TFrame", background=self.SURFACE)
+        style.configure(
+            "App.TLabel", background=self.BACKGROUND, foreground=self.TEXT
+        )
+        style.configure(
+            "Surface.TLabel", background=self.SURFACE, foreground=self.TEXT
+        )
+        style.configure(
+            "Muted.Surface.TLabel", background=self.SURFACE, foreground=self.MUTED
+        )
+        style.configure(
+            "Signal.TLabel",
+            background="#dcfce7",
+            foreground="#166534",
+            padding=(10, 6),
             font=("Arial", 11, "bold"),
+        )
+        style.configure("App.TButton", padding=(12, 7), font=("Arial", 10, "bold"))
+        style.configure(
+            "Primary.TButton",
+            padding=(16, 8),
+            background=self.BLUE,
+            foreground="#ffffff",
+            font=("Arial", 10, "bold"),
+        )
+        style.map(
+            "Primary.TButton",
+            background=[("disabled", "#9ca3af"), ("active", "#1d4ed8")],
+            foreground=[("disabled", "#f9fafb")],
+        )
+
+        layout = ttk.Frame(root, style="App.TFrame", padding=(24, 18))
+        layout.pack(fill=tk.BOTH, expand=True)
+
+        heading = ttk.Frame(layout, style="App.TFrame")
+        heading.pack(fill=tk.X, pady=(0, 14))
+        ttk.Label(
+            heading,
+            text="Four-Way Intersection",
+            style="App.TLabel",
+            font=("Arial", 22, "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            heading,
+            text="Set starting traffic, then use +1 to add vehicles while the adaptive signals run.",
+            style="App.TLabel",
+            font=("Arial", 10),
+        ).pack(anchor=tk.W, pady=(3, 0))
+
+        input_panel = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 12))
+        input_panel.pack(fill=tk.X, pady=(0, 12))
+        ttk.Label(
+            input_panel,
+            text="Starting vehicles",
+            style="Surface.TLabel",
+            font=("Arial", 10, "bold"),
         ).pack(side=tk.LEFT, padx=(0, 12))
 
         for approach in APPROACHES:
-            group = tk.Frame(input_row, bg="#f3f4f6")
-            group.pack(side=tk.LEFT, padx=6)
-            tk.Label(group, text=approach, bg="#f3f4f6", fg="#111827").pack(
+            group = ttk.Frame(input_panel, style="Surface.TFrame")
+            group.pack(side=tk.LEFT, padx=5)
+            ttk.Label(
+                group,
+                text=approach,
+                style="Surface.TLabel",
+                font=("Arial", 10, "bold"),
+            ).pack(
                 side=tk.LEFT, padx=3
             )
             count = tk.StringVar(value="0")
             self.count_inputs[approach] = count
-            tk.Spinbox(group, from_=0, to=100, width=4, textvariable=count).pack(
-                side=tk.LEFT
+            count_spinbox = ttk.Spinbox(
+                group, from_=0, to=100, width=4, textvariable=count
             )
-            add_button = tk.Button(
+            count_spinbox.pack(side=tk.LEFT)
+            self.count_spinboxes[approach] = count_spinbox
+            add_button = ttk.Button(
                 group,
                 text="+1",
+                style="App.TButton",
                 command=lambda direction=approach: self.add_vehicle(direction),
                 state=tk.DISABLED,
             )
-            add_button.pack(side=tk.LEFT, padx=(3, 0))
+            add_button.pack(side=tk.LEFT, padx=(4, 0))
             self.add_buttons[approach] = add_button
 
-        duration_group = tk.Frame(input_row, bg="#f3f4f6")
-        duration_group.pack(side=tk.LEFT, padx=(14, 6))
-        tk.Label(
+        duration_group = ttk.Frame(input_panel, style="Surface.TFrame")
+        duration_group.pack(side=tk.RIGHT, padx=(12, 0))
+        ttk.Label(
             duration_group,
-            text="Run seconds",
-            bg="#f3f4f6",
-            fg="#111827",
+            text="Duration (seconds)",
+            style="Surface.TLabel",
         ).pack(side=tk.LEFT, padx=3)
         self.duration_input = tk.StringVar(value=str(run_seconds))
-        tk.Spinbox(
+        self.duration_spinbox = ttk.Spinbox(
             duration_group,
             from_=1,
             to=3600,
             width=6,
             textvariable=self.duration_input,
-        ).pack(side=tk.LEFT)
+        )
+        self.duration_spinbox.pack(side=tk.LEFT)
 
         self.canvas = tk.Canvas(
-            root,
+            layout,
             width=900,
-            height=680,
-            bg="#f3f4f6",
+            height=480,
+            bg=self.BACKGROUND,
             highlightthickness=0,
         )
-        self.canvas.pack(padx=18, pady=(18, 8))
+        self.canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
-        controls = tk.Frame(root, bg="#f3f4f6")
-        controls.pack(pady=(0, 16))
-        self.start_button = tk.Button(
-            controls, text="Start", width=12, command=self.start
+        dashboard = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 12))
+        dashboard.pack(fill=tk.X)
+        status_row = ttk.Frame(dashboard, style="Surface.TFrame")
+        status_row.pack(fill=tk.X)
+        self.status_label = ttk.Label(
+            status_row,
+            text="Second 0 / 120  ·  North-South green",
+            style="Surface.TLabel",
+            font=("Arial", 12, "bold"),
         )
-        self.start_button.pack(side=tk.LEFT, padx=6)
-        self.reset_button = tk.Button(
-            controls, text="Reset", width=12, command=self.reset
+        self.status_label.pack(side=tk.LEFT)
+        self.progress = ttk.Progressbar(
+            status_row, maximum=100, mode="determinate", length=180
         )
-        self.reset_button.pack(side=tk.LEFT, padx=6)
-        tk.Label(
+        self.progress.pack(side=tk.RIGHT, padx=(12, 0))
+
+        self.metric_label = ttk.Label(
+            dashboard,
+            text="Arrived 0  ·  Served 0  ·  Peak queue 0  ·  Average wait 0.0s",
+            style="Muted.Surface.TLabel",
+            font=("Arial", 10),
+        )
+        self.metric_label.pack(anchor=tk.W, pady=(7, 0))
+        self.queue_label = ttk.Label(
+            dashboard,
+            text="Queues   N 0     S 0     E 0     W 0",
+            style="Muted.Surface.TLabel",
+            font=("Arial", 10),
+        )
+        self.queue_label.pack(anchor=tk.W, pady=(4, 0))
+        self.timing_label = ttk.Label(
+            dashboard,
+            text="Signal timing   Green 0s · min 4s · max 15s · Yellow 1s · All-red 1s",
+            style="Muted.Surface.TLabel",
+            font=("Arial", 9),
+        )
+        self.timing_label.pack(anchor=tk.W, pady=(4, 0))
+
+        controls = ttk.Frame(layout, style="App.TFrame")
+        controls.pack(fill=tk.X, pady=(12, 0))
+        self.start_button = ttk.Button(
+            controls,
+            text="Start simulation",
+            style="Primary.TButton",
+            command=self.start,
+        )
+        self.start_button.pack(side=tk.LEFT, padx=(0, 8))
+        self.reset_button = ttk.Button(
+            controls,
+            text="Reset",
+            style="App.TButton",
+            command=self.reset,
+        )
+        self.reset_button.pack(side=tk.LEFT)
+        ttk.Label(
             controls,
             text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
-            bg="#f3f4f6",
-            fg="#111827",
-        ).pack(side=tk.LEFT, padx=12)
+            style="App.TLabel",
+        ).pack(side=tk.RIGHT)
 
+        self.root.minsize(900, 850)
+        self.canvas.bind("<Configure>", self.on_canvas_resize)
         self.draw(time.monotonic())
 
     def current_signal(self):
@@ -187,6 +304,9 @@ class IntersectionView:
         self.arrived = sum(starting_counts.values())
         self.peak_queue = self.arrived
         self.start_button.configure(state=tk.DISABLED)
+        self.duration_spinbox.configure(state=tk.DISABLED)
+        for spinbox in self.count_spinboxes.values():
+            spinbox.configure(state=tk.DISABLED)
         for button in self.add_buttons.values():
             button.configure(state=tk.NORMAL)
         self.animate()
@@ -208,10 +328,14 @@ class IntersectionView:
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
+        self.max_wait = 0
         self.peak_queue = 0
         self.start_time = None
         self.animation_job = None
-        self.start_button.configure(state=tk.NORMAL, text="Start")
+        self.start_button.configure(state=tk.NORMAL, text="Start simulation")
+        self.duration_spinbox.configure(state=tk.NORMAL)
+        for spinbox in self.count_spinboxes.values():
+            spinbox.configure(state=tk.NORMAL)
         for button in self.add_buttons.values():
             button.configure(state=tk.DISABLED)
         self.draw(time.monotonic())
@@ -266,7 +390,9 @@ class IntersectionView:
 
                 arrival_second = self.queues[approach].pop(0)
                 self.served += 1
-                self.total_wait += second - arrival_second
+                vehicle_wait = second - arrival_second
+                self.total_wait += vehicle_wait
+                self.max_wait = max(self.max_wait, vehicle_wait)
                 self.moving_cars.append(
                     {
                         "approach": approach,
@@ -302,9 +428,7 @@ class IntersectionView:
         self.animation_job = self.root.after(33, self.animate)
 
     def map_point(self, x, y):
-        center_x = 450
-        center_y = 320
-        scale = 0.78
+        center_x, center_y, scale = self._map_geometry
         angle = 0
         offset_x = x - 410
         offset_y = y - 282.5
@@ -314,6 +438,17 @@ class IntersectionView:
             center_y
             + scale * (offset_x * math.sin(angle) + offset_y * math.cos(angle)),
         )
+
+    def map_geometry(self, canvas_width, canvas_height):
+        scale = max(
+            0.1,
+            min(
+                self.MAP_SCALE,
+                max(canvas_width - 60, 1) / 724,
+                max(canvas_height - 30, 1) / 570,
+            ),
+        )
+        return canvas_width / 2, canvas_height / 2, scale
 
     def draw_map_rectangle(self, x1, y1, x2, y2, **options):
         points = [
@@ -338,7 +473,8 @@ class IntersectionView:
 
     def draw_map_oval(self, x, y, radius, **options):
         mapped_x, mapped_y = self.map_point(x, y)
-        mapped_radius = radius * 0.85
+        _, _, scale = self._map_geometry
+        mapped_radius = radius * scale * 0.85
         self.canvas.create_oval(
             mapped_x - mapped_radius,
             mapped_y - mapped_radius,
@@ -493,13 +629,6 @@ class IntersectionView:
 
     def draw(self, current_time):
         self.canvas.delete("all")
-        self.canvas.create_text(
-            450,
-            28,
-            text="Four-Way Intersection",
-            font=("Arial", 20, "bold"),
-            fill="#111827",
-        )
         self.draw_road()
 
         signal_name, phase = self.current_signal()
@@ -511,25 +640,63 @@ class IntersectionView:
         displayed_second = min(
             self.current_second + (1 if self.start_time else 0), self.run_seconds
         )
-        self.canvas.create_text(
-            450,
-            622,
-            text=f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}  ·  Arrived: {self.arrived}  ·  Served: {self.served}",
-            font=("Arial", 13, "bold"),
-            fill="#111827",
+        average_wait = self.total_wait / self.served if self.served else 0.0
+        queued_max_wait = max(
+            (
+                displayed_second - arrival_second
+                for queue in self.queues.values()
+                for arrival_second in queue
+            ),
+            default=0,
+        )
+        longest_wait = max(self.max_wait, queued_max_wait)
+        self.status_label.configure(
+            text=f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}",
+            style="Signal.TLabel",
+        )
+        signal_colors = (
+            ("#dcfce7", "#166534")
+            if "green" in signal_name
+            else ("#fef3c7", "#92400e")
+            if "yellow" in signal_name
+            else ("#fee2e2", "#991b1b")
+        )
+        if signal_colors != self._signal_style_colors:
+            self.style.configure(
+                "Signal.TLabel",
+                background=signal_colors[0],
+                foreground=signal_colors[1],
+                padding=(10, 6),
+                font=("Arial", 11, "bold"),
+            )
+            self._signal_style_colors = signal_colors
+        self.metric_label.configure(
+            text=f"Arrived {self.arrived}  ·  Served {self.served}  ·  Peak queue {self.peak_queue}  ·  Avg. wait {average_wait:.1f}s  ·  Longest wait {longest_wait}s"
+        )
+        queue_text = "     ".join(
+            f"{approach} {len(self.queues[approach])}" for approach in APPROACHES
+        )
+        self.queue_label.configure(text=f"Queues   {queue_text}")
+        if self.signal_state == "green":
+            timing_text = (
+                f"Green elapsed {self.green_elapsed}s  ·  "
+                f"minimum {self.green_seconds}s  ·  "
+                f"maximum {self.max_green_seconds}s"
+            )
+        elif self.signal_state == "yellow":
+            timing_text = f"Yellow transition  ·  {self.yellow_seconds}s"
+        else:
+            timing_text = f"All-red transition  ·  {self.all_red_seconds}s"
+        self.timing_label.configure(text=f"Signal timing   {timing_text}")
+        self.progress.configure(
+            value=(100 * displayed_second / self.run_seconds)
+            if self.run_seconds
+            else 0
         )
 
-        average_wait = self.total_wait / self.served if self.served else 0.0
-        queue_text = "    ".join(
-            f"{approach}: {len(self.queues[approach])}" for approach in APPROACHES
-        )
-        self.canvas.create_text(
-            450,
-            652,
-            text=f"Queues  {queue_text}  ·  Peak: {self.peak_queue}  ·  Avg. wait: {average_wait:.1f}s",
-            font=("Arial", 10),
-            fill="#374151",
-        )
+    def on_canvas_resize(self, _event):
+        self._map_geometry = self.map_geometry(_event.width, _event.height)
+        self.draw(time.monotonic())
 
 
 def main():
