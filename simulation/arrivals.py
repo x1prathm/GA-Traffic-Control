@@ -8,11 +8,18 @@ APPROACHES = ("N", "S", "E", "W")
 SCENARIOS = ("balanced", "north-south-heavy", "east-west-burst", "rush-hour")
 
 
-def generate_arrivals(scenario, run_seconds, seed):
+def generate_arrivals(scenario, run_seconds, seed, density=1.0):
+    """Yield (second, approach) arrivals for a seeded synthetic scenario.
+
+    `density` multiplies every arrival probability (capped at one arrival per
+    approach per second). The default of 1.0 gives the original traces.
+    """
     if scenario not in SCENARIOS:
         raise ValueError(f"Unknown scenario: {scenario}")
     if run_seconds < 1:
         raise ValueError("Run duration must be positive.")
+    if density <= 0:
+        raise ValueError("Traffic density must be positive.")
 
     generator = random.Random(seed)
 
@@ -43,7 +50,7 @@ def generate_arrivals(scenario, run_seconds, seed):
             else:
                 arrival_rate = east_west_rate
 
-            if generator.random() < arrival_rate:
+            if generator.random() < min(1.0, arrival_rate * density):
                 yield second, approach
 
 

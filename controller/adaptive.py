@@ -1,4 +1,8 @@
 DEFAULT_MAX_GREEN_SECONDS = 15
+# A ten-second wait contributes one vehicle-equivalent before its weight is
+# applied. This keeps queue size as the primary signal while letting age break
+# close decisions in favor of vehicles that have waited longer.
+WAIT_AGE_SCALE_SECONDS = 10
 
 
 def score_phase(approaches, queues, current_second, queue_weight, wait_weight):
@@ -13,7 +17,8 @@ def score_phase(approaches, queues, current_second, queue_weight, wait_weight):
     queue_length = len(waiting_vehicles)
     oldest_wait = current_second - min(waiting_vehicles)
 
-    return queue_weight * queue_length + wait_weight * oldest_wait
+    wait_age_bonus = oldest_wait / WAIT_AGE_SCALE_SECONDS
+    return queue_weight * queue_length + wait_weight * wait_age_bonus
 
 
 def choose_phase(

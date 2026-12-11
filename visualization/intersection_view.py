@@ -3,7 +3,7 @@ import math
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,11 +20,39 @@ from simulation.intersection import (
     read_arrivals,
 )
 
-GA_QUEUE_WEIGHT = 1.00
-GA_WAIT_WEIGHT = 0.00
+GA_QUEUE_WEIGHT = 0.70
+GA_WAIT_WEIGHT = 0.30
+APPROACH_NAMES = {"N": "North", "S": "South", "E": "East", "W": "West"}
 
 
 class IntersectionView:
+    BACKGROUND = "#f3f4f6"
+    SURFACE = "#ffffff"
+    TEXT = "#111827"
+    MUTED = "#4b5563"
+    BLUE = "#2563eb"
+    MAP_SCALE = 0.9
+
+    # Vehicle drawing, in map units. Each approach has two straight-through
+    # lanes. A lane is described by the centre of its front queue slot, just
+    # behind the zebra crossing, and the direction its cars travel.
+    VEHICLE_LANES = {
+        "N": (((305, 92), (372, 92)), (0, 1)),
+        "S": (((448, 478), (515, 478)), (0, -1)),
+        "W": (((217, 323), (217, 390)), (1, 0)),
+        "E": (((603, 180), (603, 247)), (-1, 0)),
+    }
+    # Queued rows that fit on each approach road before the road ends.
+    QUEUE_ROWS = {"N": 3, "S": 2, "W": 4, "E": 4}
+    CAR_LENGTH = 28
+    CAR_WIDTH = 16
+    CAR_SPACING = CAR_LENGTH + 8  # an 8-unit gap between cars
+    # Cars leave the picture here: past the far zebra crossing but before
+    # the far-side traffic lights, so a car never covers a light.
+    EXIT_DISTANCE = 356
+    CAR_ACCELERATION_SECONDS = 0.5
+    CAR_CRUISE_SPEED = 200  # map units per second; a crossing takes ~2 s
+    CAR_COLORS = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
     def __init__(self, root, arrivals, run_seconds, green_seconds, max_green_seconds):
         self.root = root
         self.arrivals = arrivals
@@ -36,6 +64,7 @@ class IntersectionView:
         self.cycle_seconds = 2 * (green_seconds + 2)
         self.queues = {approach: [] for approach in APPROACHES}
         self.count_inputs = {}
+        self.count_spinboxes = {}
         self.add_buttons = {}
         self.moving_cars = []
         self.next_second = 0
@@ -49,87 +78,208 @@ class IntersectionView:
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
+        self.max_wait = 0
         self.peak_queue = 0
         self.start_time = None
         self.animation_job = None
+        self._map_geometry = (450, 280, self.MAP_SCALE)
+        self._signal_style_colors = None
 
         self.root.title("GA Traffic Control — Intersection Simulation")
-        self.root.configure(bg="#f3f4f6")
-        self.root.resizable(False, False)
+        self.root.configure(bg=self.BACKGROUND)
+        self.root.resizable(True, True)
 
-        input_row = tk.Frame(root, bg="#f3f4f6")
-        input_row.pack(pady=(14, 4))
-        tk.Label(
-            input_row,
-            text="Starting cars",
-            bg="#f3f4f6",
-            fg="#111827",
+        style = ttk.Style(root)
+        self.style = style
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("App.TFrame", background=self.BACKGROUND)
+        style.configure("Surface.TFrame", background=self.SURFACE)
+        style.configure(
+            "App.TLabel", background=self.BACKGROUND, foreground=self.TEXT
+        )
+        style.configure(
+            "Surface.TLabel", background=self.SURFACE, foreground=self.TEXT
+        )
+        style.configure(
+            "Muted.Surface.TLabel", background=self.SURFACE, foreground=self.MUTED
+        )
+        style.configure(
+            "Signal.TLabel",
+            background="#dcfce7",
+            foreground="#166534",
+            padding=(10, 6),
             font=("Arial", 11, "bold"),
-        ).pack(side=tk.LEFT, padx=(0, 12))
+        )
+        style.configure("App.TButton", padding=(12, 7), font=("Arial", 10, "bold"))
+        style.configure(
+            "Primary.TButton",
+            padding=(16, 8),
+            background=self.BLUE,
+            foreground="#ffffff",
+            font=("Arial", 10, "bold"),
+        )
+        style.map(
+            "Primary.TButton",
+            background=[("disabled", "#9ca3af"), ("active", "#1d4ed8")],
+            foreground=[("disabled", "#f9fafb")],
+        )
+        style.configure("Add.TButton", padding=(4, 3), font=("Arial", 10, "bold"))
+        # Keep the starting counts readable after Start locks the inputs.
+        style.map("TSpinbox", foreground=[("disabled", self.TEXT)])
+        style.configure(
+            "RowTitle.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.TEXT,
+            font=("Arial", 10, "bold"),
+        )
+        style.configure(
+            "Name.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.MUTED,
+            font=("Arial", 10),
+        )
+        style.configure(
+            "Value.Surface.TLabel",
+            background=self.SURFACE,
+            foreground=self.TEXT,
+            font=("Arial", 11, "bold"),
+        )
+
+        layout = ttk.Frame(root, style="App.TFrame", padding=(24, 14))
+        layout.pack(fill=tk.BOTH, expand=True)
+
+        heading = ttk.Frame(layout, style="App.TFrame")
+        heading.pack(fill=tk.X, pady=(0, 10))
+        title_block = ttk.Frame(heading, style="App.TFrame")
+        title_block.pack(side=tk.LEFT)
+        ttk.Label(
+            title_block,
+            text="Four-Way Intersection",
+            style="App.TLabel",
+            font=("Arial", 20, "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            title_block,
+            text="Set the starting vehicles and press Start. Use +1 to add vehicles while the adaptive signals run.",
+            style="App.TLabel",
+            font=("Arial", 10),
+        ).pack(anchor=tk.W, pady=(2, 0))
+        ttk.Label(
+            heading,
+            text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
+            style="App.TLabel",
+            font=("Arial", 10),
+        ).pack(side=tk.RIGHT, anchor=tk.S)
+
+        input_panel = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 10))
+        input_panel.pack(fill=tk.X, pady=(0, 10))
+        ttk.Label(
+            input_panel,
+            text="Starting vehicles",
+            style="Surface.TLabel",
+            font=("Arial", 10, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 14))
 
         for approach in APPROACHES:
-            group = tk.Frame(input_row, bg="#f3f4f6")
-            group.pack(side=tk.LEFT, padx=6)
-            tk.Label(group, text=approach, bg="#f3f4f6", fg="#111827").pack(
-                side=tk.LEFT, padx=3
-            )
+            group = ttk.Frame(input_panel, style="Surface.TFrame")
+            group.pack(side=tk.LEFT, padx=(0, 14))
+            ttk.Label(
+                group,
+                text=APPROACH_NAMES[approach],
+                style="Surface.TLabel",
+                font=("Arial", 10, "bold"),
+            ).pack(side=tk.LEFT, padx=(0, 5))
             count = tk.StringVar(value="0")
             self.count_inputs[approach] = count
-            tk.Spinbox(group, from_=0, to=100, width=4, textvariable=count).pack(
-                side=tk.LEFT
+            count_spinbox = ttk.Spinbox(
+                group,
+                from_=0,
+                to=100,
+                width=4,
+                textvariable=count,
+                font=("Arial", 11),
             )
-            add_button = tk.Button(
+            count_spinbox.pack(side=tk.LEFT)
+            self.count_spinboxes[approach] = count_spinbox
+            add_button = ttk.Button(
                 group,
                 text="+1",
+                width=3,
+                style="Add.TButton",
                 command=lambda direction=approach: self.add_vehicle(direction),
                 state=tk.DISABLED,
             )
-            add_button.pack(side=tk.LEFT, padx=(3, 0))
+            add_button.pack(side=tk.LEFT, padx=(4, 0))
             self.add_buttons[approach] = add_button
 
-        duration_group = tk.Frame(input_row, bg="#f3f4f6")
-        duration_group.pack(side=tk.LEFT, padx=(14, 6))
-        tk.Label(
+        duration_group = ttk.Frame(input_panel, style="Surface.TFrame")
+        duration_group.pack(side=tk.RIGHT)
+        ttk.Label(
             duration_group,
-            text="Run seconds",
-            bg="#f3f4f6",
-            fg="#111827",
-        ).pack(side=tk.LEFT, padx=3)
+            text="Duration (seconds)",
+            style="Surface.TLabel",
+            font=("Arial", 10, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
         self.duration_input = tk.StringVar(value=str(run_seconds))
-        tk.Spinbox(
+        self.duration_spinbox = ttk.Spinbox(
             duration_group,
             from_=1,
             to=3600,
             width=6,
             textvariable=self.duration_input,
-        ).pack(side=tk.LEFT)
+            font=("Arial", 11),
+        )
+        self.duration_spinbox.pack(side=tk.LEFT)
 
+        # Keep a compact, familiar summary below the map.
+        dashboard = ttk.Frame(layout, style="Surface.TFrame", padding=(16, 10))
+        dashboard.pack(side=tk.BOTTOM, fill=tk.X)
+        status_row = ttk.Frame(dashboard, style="Surface.TFrame")
+        status_row.pack(fill=tk.X)
+        self.status_label = ttk.Label(
+            status_row,
+            text="Second 0 / 120  ·  North-South green  ·  Arrived: 0  ·  Served: 0",
+            style="Surface.TLabel",
+            font=("Arial", 12, "bold"),
+        )
+        self.status_label.pack(side=tk.LEFT)
+
+        self.queue_label = ttk.Label(
+            dashboard,
+            text="Queues  N: 0  S: 0  E: 0  W: 0  ·  Peak: 0  ·  Avg. wait: 0.0s",
+            style="Muted.Surface.TLabel",
+            font=("Arial", 10),
+        )
+        self.queue_label.pack(anchor=tk.W, pady=(5, 0))
+
+        controls = ttk.Frame(dashboard, style="Surface.TFrame")
+        controls.pack(fill=tk.X, pady=(8, 0))
+        self.start_button = ttk.Button(
+            controls,
+            text="Start simulation",
+            style="Primary.TButton",
+            command=self.start,
+        )
+        self.start_button.pack(side=tk.LEFT, padx=(0, 8))
+        self.reset_button = ttk.Button(
+            controls,
+            text="Reset",
+            style="App.TButton",
+            command=self.reset,
+        )
+        self.reset_button.pack(side=tk.LEFT)
         self.canvas = tk.Canvas(
-            root,
+            layout,
             width=900,
-            height=680,
-            bg="#f3f4f6",
+            height=480,
+            bg=self.BACKGROUND,
             highlightthickness=0,
         )
-        self.canvas.pack(padx=18, pady=(18, 8))
+        self.canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
-        controls = tk.Frame(root, bg="#f3f4f6")
-        controls.pack(pady=(0, 16))
-        self.start_button = tk.Button(
-            controls, text="Start", width=12, command=self.start
-        )
-        self.start_button.pack(side=tk.LEFT, padx=6)
-        self.reset_button = tk.Button(
-            controls, text="Reset", width=12, command=self.reset
-        )
-        self.reset_button.pack(side=tk.LEFT, padx=6)
-        tk.Label(
-            controls,
-            text=f"GA weights · queue {GA_QUEUE_WEIGHT:.2f} · wait {GA_WAIT_WEIGHT:.2f}",
-            bg="#f3f4f6",
-            fg="#111827",
-        ).pack(side=tk.LEFT, padx=12)
-
+        self.root.minsize(1000, 620)
+        self.canvas.bind("<Configure>", self.on_canvas_resize)
         self.draw(time.monotonic())
 
     def current_signal(self):
@@ -187,6 +337,9 @@ class IntersectionView:
         self.arrived = sum(starting_counts.values())
         self.peak_queue = self.arrived
         self.start_button.configure(state=tk.DISABLED)
+        self.duration_spinbox.configure(state=tk.DISABLED)
+        for spinbox in self.count_spinboxes.values():
+            spinbox.configure(state=tk.DISABLED)
         for button in self.add_buttons.values():
             button.configure(state=tk.NORMAL)
         self.animate()
@@ -208,10 +361,14 @@ class IntersectionView:
         self.served = 0
         self.arrived = 0
         self.total_wait = 0
+        self.max_wait = 0
         self.peak_queue = 0
         self.start_time = None
         self.animation_job = None
-        self.start_button.configure(state=tk.NORMAL, text="Start")
+        self.start_button.configure(state=tk.NORMAL, text="Start simulation")
+        self.duration_spinbox.configure(state=tk.NORMAL)
+        for spinbox in self.count_spinboxes.values():
+            spinbox.configure(state=tk.NORMAL)
         for button in self.add_buttons.values():
             button.configure(state=tk.DISABLED)
         self.draw(time.monotonic())
@@ -266,7 +423,9 @@ class IntersectionView:
 
                 arrival_second = self.queues[approach].pop(0)
                 self.served += 1
-                self.total_wait += second - arrival_second
+                vehicle_wait = second - arrival_second
+                self.total_wait += vehicle_wait
+                self.max_wait = max(self.max_wait, vehicle_wait)
                 self.moving_cars.append(
                     {
                         "approach": approach,
@@ -286,25 +445,35 @@ class IntersectionView:
 
         while self.next_second <= target_second:
             self.current_second = self.next_second
-            self.process_second(self.next_second, current_time)
+            # Stamp departures with the time this second was due, so cars in
+            # a lane stay evenly spaced even when a frame arrives late.
+            self.process_second(self.next_second, self.start_time + self.next_second)
             self.next_second += 1
 
         self.draw(current_time)
 
         if elapsed >= self.run_seconds + 0.9:
             self.start_time = None
-            self.start_button.configure(state=tk.NORMAL, text="Finished")
+            # Start cannot rerun a finished scenario; Reset is the way to replay.
+            self.start_button.configure(state=tk.DISABLED, text="Finished")
             for button in self.add_buttons.values():
                 button.configure(state=tk.DISABLED)
             self.animation_job = None
+            self.finish_moving_cars()
             return
 
         self.animation_job = self.root.after(33, self.animate)
 
+    def finish_moving_cars(self):
+        """After the run ends, keep drawing until released cars have left."""
+        if not self.moving_cars:
+            self.animation_job = None
+            return
+        self.draw(time.monotonic())
+        self.animation_job = self.root.after(33, self.finish_moving_cars)
+
     def map_point(self, x, y):
-        center_x = 450
-        center_y = 320
-        scale = 0.78
+        center_x, center_y, scale = self._map_geometry
         angle = 0
         offset_x = x - 410
         offset_y = y - 282.5
@@ -314,6 +483,17 @@ class IntersectionView:
             center_y
             + scale * (offset_x * math.sin(angle) + offset_y * math.cos(angle)),
         )
+
+    def map_geometry(self, canvas_width, canvas_height):
+        scale = max(
+            0.1,
+            min(
+                self.MAP_SCALE,
+                max(canvas_width - 60, 1) / 724,
+                max(canvas_height - 30, 1) / 570,
+            ),
+        )
+        return canvas_width / 2, canvas_height / 2, scale
 
     def draw_map_rectangle(self, x1, y1, x2, y2, **options):
         points = [
@@ -338,7 +518,8 @@ class IntersectionView:
 
     def draw_map_oval(self, x, y, radius, **options):
         mapped_x, mapped_y = self.map_point(x, y)
-        mapped_radius = radius * 0.85
+        _, _, scale = self._map_geometry
+        mapped_radius = radius * scale * 0.85
         self.canvas.create_oval(
             mapped_x - mapped_radius,
             mapped_y - mapped_radius,
@@ -360,10 +541,12 @@ class IntersectionView:
         )
 
     def draw_car(self, x, y, color, vertical):
+        half_length = self.CAR_LENGTH / 2
+        half_width = self.CAR_WIDTH / 2
         if vertical:
-            bounds = (x - 8, y - 16, x + 8, y + 16)
+            bounds = (x - half_width, y - half_length, x + half_width, y + half_length)
         else:
-            bounds = (x - 16, y - 8, x + 16, y + 8)
+            bounds = (x - half_length, y - half_width, x + half_length, y + half_width)
 
         self.draw_map_rectangle(
             *bounds,
@@ -445,91 +628,103 @@ class IntersectionView:
             self.draw_map_rectangle(235, y, 270, y + 7, fill="#f9fafb", outline="")
             self.draw_map_rectangle(550, y, 585, y + 7, fill="#f9fafb", outline="")
 
-    def draw_queues(self):
-        positions = {
-            "N": ((300, 90), (370, 90), True, 0, -30),
-            "S": ((450, 478), (520, 478), True, 0, 30),
-            "W": ((218, 320), (218, 390), False, -34, 0),
-            "E": ((602, 180), (602, 250), False, 34, 0),
-        }
-        colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
+    def lane_point(self, approach, lane, distance):
+        """Map position of a car `distance` units past its lane's front slot."""
+        slots, (step_x, step_y) = self.VEHICLE_LANES[approach]
+        x, y = slots[lane]
+        return x + step_x * distance, y + step_y * distance
+
+    def travel_distance(self, seconds):
+        """How far a released car has driven: it speeds up, then holds speed."""
+        if seconds <= 0:
+            return 0.0
+        speed = self.CAR_CRUISE_SPEED
+        ramp = self.CAR_ACCELERATION_SECONDS
+        if seconds < ramp:
+            return speed * seconds * seconds / (2 * ramp)
+        return speed * (seconds - ramp / 2)
+
+    def draw_vehicles(self, current_time):
+        # Moving cars are placed first so queued cars can stay behind them.
+        still_moving = []
+        last_moving = {}
+        for car in self.moving_cars:
+            distance = self.travel_distance(current_time - car["start_time"])
+            if distance >= self.EXIT_DISTANCE:
+                continue
+            still_moving.append(car)
+            approach, lane = car["approach"], car["lane"]
+            key = (approach, lane)
+            last_moving[key] = min(distance, last_moving.get(key, distance))
+            self.draw_car(
+                *self.lane_point(approach, lane, distance),
+                self.CAR_COLORS[approach],
+                approach in ("N", "S"),
+            )
+        self.moving_cars = still_moving
 
         for approach, queue in self.queues.items():
-            lane_a, lane_b, vertical, step_x, step_y = positions[approach]
-            for index in range(min(len(queue), 6)):
+            rows = self.QUEUE_ROWS[approach]
+            shown = min(len(queue), rows * LANES_PER_APPROACH)
+            farthest_back = -(rows - 1) * self.CAR_SPACING
+            car_ahead = {
+                lane: last_moving.get((approach, lane))
+                for lane in range(LANES_PER_APPROACH)
+            }
+            for index in range(shown):
                 lane = index % LANES_PER_APPROACH
                 row = index // LANES_PER_APPROACH
-                x, y = (lane_a, lane_b)[lane]
+                distance = -row * self.CAR_SPACING
+                # Stay a full car gap behind the car ahead, so the queue
+                # creeps forward smoothly as the front car pulls away.
+                if car_ahead[lane] is not None:
+                    distance = min(distance, car_ahead[lane] - self.CAR_SPACING)
+                car_ahead[lane] = distance
+                # A car still creeping in from beyond the road edge is not drawn yet.
+                if distance < farthest_back:
+                    continue
                 self.draw_car(
-                    x + step_x * row,
-                    y + step_y * row,
-                    colors[approach],
-                    vertical,
+                    *self.lane_point(approach, lane, distance),
+                    self.CAR_COLORS[approach],
+                    approach in ("N", "S"),
                 )
-
-    def draw_moving_cars(self, current_time):
-        paths = {
-            "N": (((300, 110), (300, 460)), ((370, 110), (370, 460)), True),
-            "S": (((450, 460), (450, 110)), ((520, 460), (520, 110)), True),
-            "W": (((235, 320), (585, 320)), ((235, 390), (585, 390)), False),
-            "E": (((585, 180), (235, 180)), ((585, 250), (235, 250)), False),
-        }
-        colors = {"N": "#60a5fa", "S": "#a78bfa", "E": "#f472b6", "W": "#fb923c"}
-        still_moving = []
-
-        for car in self.moving_cars:
-            progress = (current_time - car["start_time"]) / 0.85
-            if progress >= 1:
-                continue
-
-            path_a, path_b, vertical = paths[car["approach"]]
-            (start_x, start_y), (end_x, end_y) = (path_a, path_b)[car["lane"]]
-            x = start_x + (end_x - start_x) * progress
-            y = start_y + (end_y - start_y) * progress
-            self.draw_car(x, y, colors[car["approach"]], vertical)
-            still_moving.append(car)
-
-        self.moving_cars = still_moving
 
     def draw(self, current_time):
         self.canvas.delete("all")
-        self.canvas.create_text(
-            450,
-            28,
-            text="Four-Way Intersection",
-            font=("Arial", 20, "bold"),
-            fill="#111827",
-        )
         self.draw_road()
 
         signal_name, phase = self.current_signal()
         self.draw_crosswalks()
         self.draw_signals(phase)
-        self.draw_queues()
-        self.draw_moving_cars(current_time)
+        self.draw_vehicles(current_time)
 
+        # Once a run has begun, the screen shows the end of the latest second.
+        # Using next_second (not start_time) keeps "120 / 120" after it finishes.
         displayed_second = min(
-            self.current_second + (1 if self.start_time else 0), self.run_seconds
+            self.current_second + (1 if self.next_second > 0 else 0),
+            self.run_seconds,
         )
-        self.canvas.create_text(
-            450,
-            622,
-            text=f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}  ·  Arrived: {self.arrived}  ·  Served: {self.served}",
-            font=("Arial", 13, "bold"),
-            fill="#111827",
+        average_wait = self.total_wait / self.served if self.served else 0.0
+        self.status_label.configure(
+            text=(
+                f"Second {displayed_second} / {self.run_seconds}  ·  {signal_name}  ·  "
+                f"Arrived: {self.arrived}  ·  Served: {self.served}"
+            )
+        )
+        queue_text = "  ".join(
+            f"{APPROACH_NAMES[approach]}: {len(self.queues[approach])}"
+            for approach in APPROACHES
+        )
+        self.queue_label.configure(
+            text=(
+                f"Queues  {queue_text}  ·  Peak: {self.peak_queue}  ·  "
+                f"Avg. wait: {average_wait:.1f}s"
+            )
         )
 
-        average_wait = self.total_wait / self.served if self.served else 0.0
-        queue_text = "    ".join(
-            f"{approach}: {len(self.queues[approach])}" for approach in APPROACHES
-        )
-        self.canvas.create_text(
-            450,
-            652,
-            text=f"Queues  {queue_text}  ·  Peak: {self.peak_queue}  ·  Avg. wait: {average_wait:.1f}s",
-            font=("Arial", 10),
-            fill="#374151",
-        )
+    def on_canvas_resize(self, _event):
+        self._map_geometry = self.map_geometry(_event.width, _event.height)
+        self.draw(time.monotonic())
 
 
 def main():
