@@ -148,6 +148,12 @@ def simulate(
     remaining_cars = sum(len(queue) for queue in queues.values())
     total_wait_seconds = sum(wait_times)
     average_wait_seconds = total_wait_seconds / served_cars if served_cars else 0.0
+    remaining_waits = [
+        run_seconds - arrival_second
+        for queue in queues.values()
+        for arrival_second in queue
+    ]
+    max_wait_seconds = max(wait_times + remaining_waits, default=0)
 
     return {
         "arrived": arrived_cars,
@@ -155,6 +161,9 @@ def simulate(
         "remaining": remaining_cars,
         "total_wait_seconds": total_wait_seconds,
         "average_wait_seconds": average_wait_seconds,
+        "max_wait_seconds": max_wait_seconds,
+        # Time already spent waiting by cars still queued when the run ends.
+        "remaining_wait_seconds": sum(remaining_waits),
         "peak_queue": peak_queue,
     }
 
@@ -205,6 +214,7 @@ def main():
     print(f"Cars remaining: {results['remaining']}")
     print(f"Total waiting time: {results['total_wait_seconds']} seconds")
     print(f"Average waiting time: {results['average_wait_seconds']:.1f} seconds")
+    print(f"Longest waiting time: {results['max_wait_seconds']} seconds")
     print(f"Peak queue: {results['peak_queue']} cars")
 
 
